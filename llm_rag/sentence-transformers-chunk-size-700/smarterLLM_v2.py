@@ -103,8 +103,8 @@ def fine_tune_embedding_model():
     train_examples_split = train_examples[:train_size]
     eval_examples = train_examples[train_size:]
     
-    # Create DataLoader
-    train_dataloader = DataLoader(train_examples_split, shuffle=True, batch_size=16)
+    # Create DataLoader with reduced batch size to avoid OOM
+    train_dataloader = DataLoader(train_examples_split, shuffle=True, batch_size=4)
     
     # Define loss function
     train_loss = losses.CosineSimilarityLoss(model)
@@ -242,7 +242,7 @@ def fine_tune_llm_model():
         model=model,
         args=training_args,
         train_dataset=train_dataset,
-        tokenizer=tokenizer,
+        processing_class=tokenizer,  # Use processing_class instead of tokenizer
     )
     
     # Train
