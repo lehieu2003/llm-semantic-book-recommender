@@ -999,7 +999,7 @@ def search_books_with_fallback(query: str, search_type: str = "semantic", limit:
     return [], "none"
 
 def start_fine_tuning() -> str:
-    """Start the fine-tuning process for both embedding and LLM models"""
+    """Start hte fine-tuning process for both embedding and LLM models"""
     global use_finetuned_models
     
     try:
