@@ -1,0 +1,80 @@
+<!-- Book Card Component -->
+<div class="book-card card mb-3">
+  <div class="row g-0">
+    <div class="col-md-2">
+      <img
+        src="{{ book.thumbnail or '/static/images/no-cover.jpg' }}"
+        class="img-fluid rounded-start book-thumbnail"
+        alt="{{ book.title }}"
+        onerror="this.src='/static/images/no-cover.jpg'"
+      />
+    </div>
+    <div class="col-md-10">
+      <div class="card-body">
+        <h5 class="card-title">{{ book.title }}</h5>
+        <p class="card-text">
+          <small class="text-muted">
+            <i class="fas fa-user"></i> {{ book.authors }}
+          </small>
+        </p>
+        {% if book.description %}
+        <p class="card-text">
+          {{ book.description[:200] }}{% if book.description|length > 200
+          %}...{% endif %}
+        </p>
+        {% endif %}
+        <div class="d-flex justify-content-between align-items-center">
+          <small class="text-muted">
+            {% if book.similarity %}
+            <i class="fas fa-star text-warning"></i>
+            Độ phù hợp: {{ "%.1f"|format(book.similarity * 100) }}% {% endif %}
+          </small>
+          <div class="btn-group btn-group-sm">
+            <button
+              class="btn btn-outline-primary btn-sm"
+              onclick="viewBookDetails('{{ book.isbn13 }}')"
+            >
+              <i class="fas fa-info-circle"></i> Chi tiết
+            </button>
+            <button
+              class="btn btn-outline-success btn-sm"
+              onclick="addToFavorites('{{ book.isbn13 }}')"
+            >
+              <i class="fas fa-heart"></i> Yêu thích
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  .book-card {
+    transition: transform 0.2s, box-shadow 0.2s;
+    border: 1px solid #e0e0e0;
+  }
+
+  .book-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  }
+
+  .book-thumbnail {
+    max-height: 120px;
+    object-fit: cover;
+    width: 100%;
+  }
+
+  .book-card .card-title {
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: #2c3e50;
+    margin-bottom: 0.5rem;
+  }
+
+  .book-card .card-text {
+    color: #555;
+    line-height: 1.4;
+  }
+</style>

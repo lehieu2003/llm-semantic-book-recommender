@@ -1,5 +1,6 @@
 import pandas as pd
 import numpy as np
+import os
 from dotenv import load_dotenv
 
 from langchain_community.document_loaders import TextLoader
@@ -19,10 +20,27 @@ books["large_thumbnail"] = np.where(
     books["large_thumbnail"],
 )
 
-raw_documents = TextLoader("tagged_description.txt", encoding="utf-8").load()
-text_splitter = CharacterTextSplitter(separator="\n", chunk_size=0, chunk_overlap=0)
-documents = text_splitter.split_documents(raw_documents)
-db_books = Chroma.from_documents(documents, HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2"))
+# Cache directory for Chroma database
+cache_dir = "./chroma_cache"
+
+# Check if cached database exists
+if os.path.exists(cache_dir):
+    print("Loading cached embeddings...")
+    db_books = Chroma(
+        persist_directory=cache_dir,
+        embedding_function=HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+    )
+else:
+    print("Creating new embeddings...")
+    raw_documents = TextLoader("tagged_description.txt", encoding="utf-8").load()
+    text_splitter = CharacterTextSplitter(separator="\n", chunk_size=0, chunk_overlap=0)
+    documents = text_splitter.split_documents(raw_documents)
+    db_books = Chroma.from_documents(
+        documents, 
+        HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2"),
+        persist_directory=cache_dir
+    )
+    print("Embeddings cached successfully!")
 
 
 def retrieve_semantic_recommendations(
@@ -66,8 +84,12 @@ def recommend_books(
 
     for _, row in recommendations.iterrows():
         description = row["description"]
-        truncated_desc_split = description.split()
-        truncated_description = " ".join(truncated_desc_split[:30]) + "..."
+        # Truncate description to 30 words
+        words = description.split()
+        if len(words) > 30:
+            truncated_description = " ".join(words[:30]) + "..."
+        else:
+            truncated_description = description
 
         authors_split = row["authors"].split(";")
         if len(authors_split) == 2:

@@ -1,3 +1,9 @@
 venv
 .gradio
 cache
+.env
+
+cleaned_dataset
+data_process
+
+__pycache__

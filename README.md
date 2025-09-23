@@ -8,8 +8,10 @@ This project demonstrates how to build an intelligent book recommendation system
 
 ## ✨ Features
 
-### 🔍 **Semantic Vector Search**
+### 🔍 **Dual-Mode Semantic Vector Search**
 
+- **Exact Book Search**: Optimized for finding specific titles or series
+- **Thematic Search**: Enhanced embeddings for theme/genre-based recommendations
 - Natural language queries (e.g., "a book about a person seeking revenge")
 - Vector embeddings for semantic similarity matching
 - ChromaDB integration for efficient vector storage and retrieval
@@ -161,6 +163,38 @@ By completing this project, you will learn:
 - Use GPU acceleration if available for faster embedding generation
 - Consider caching embeddings to avoid recomputation
 - Optimize vector database queries for better performance
+
+## 📋 Database Migration for Improved Search
+
+To improve search accuracy, the system uses separate embedding approaches for exact book searches and thematic searches.
+
+### Setting Up Thematic Embeddings
+
+1. **Run the database migration script**
+
+   ```bash
+   python db/create_thematic_embeddings.py
+   ```
+
+   This script will either:
+
+   - Add an `embedding_type` column to the existing embeddings table, or
+   - Create a separate table for thematic embeddings
+
+2. **Generate thematic embeddings**
+
+   ```bash
+   python db/create_thematic_embeddings_data.py
+   ```
+
+   This will create optimized embeddings specifically for thematic searches.
+
+### Using Dual-Mode Search
+
+The system automatically determines whether a search is:
+
+- **Exact Search**: Looking for specific titles/series by name
+- **Thematic Search**: Looking for books with similar themes/genres
 
 ## 🤝 Contributing
 
