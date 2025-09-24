@@ -1,0 +1,996 @@
+import os
+import psycopg
+import bcrypt
+import jwt
+import uuid
+import secrets
+import string
+from datetime import datetime, timedelta
+from typing import Optional, Dict, Any, List
+
+from app.core.config import settings
+
+# JWT configuration
+JWT_SECRET = os.getenv("JWT_SECRET", "your-jwt-secret-key-change-this")
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRATION_HOURS = 24
+
+class UserService:
+    """
+    Service for user-related operations.
+    """
+    
+    def get_db_conn(self):
+        """Get database connection."""
+        try:
+            return psycopg.connect(
+                host=settings.DB_HOST,
+                dbname=settings.DB_NAME,
+                user=settings.DB_USER,
+                password=settings.DB_PASS,
+                port=settings.DB_PORT
+            )
+        except Exception as e:
+            print(f"❌ Error connecting to DB: {e}")
+            return None
+    
+    async def create_user_tables(self):
+        """
+        Users tables are already created in the database using db/create_user.py.
+        This method is kept for compatibility but does not create tables anymore.
+        """
+        # Tables are already created externally
+        print("ℹ️ User tables already exist in the database.")
+        return {"success": True}
+    
+    async def register_user(self, username: str, email: str, password: str, full_name: Optional[str] = None):
+        """Register a new user."""
+        # Check if user already exists
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Check if username or email already exists
+                cur.execute(
+                    "SELECT username, email FROM users WHERE username = %s OR email = %s",
+                    (username, email)
+                )
+                existing = cur.fetchone()
+                
+                if existing:
+                    if existing[0] == username:
+                        return {"success": False, "error": "Username already exists"}
+                    elif existing[1] == email:
+                        return {"success": False, "error": "Email already exists"}
+                
+                # Hash password
+                hashed_pw = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt())
+                
+                # Insert new user
+                cur.execute(
+                    """
+                    INSERT INTO users (username, email, password_hash, full_name)
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING user_id, username, email, full_name, role, created_at
+                    """,
+                    (username, email, hashed_pw.decode('utf-8'), full_name)
+                )
+                
+                user = cur.fetchone()
+                conn.commit()
+                
+                # Generate JWT token
+                token = self.create_access_token(
+                    data={
+                        "user_id": str(user[0]),
+                        "username": user[1],
+                        "role": user[4]
+                    }
+                )
+                
+                return {
+                    "success": True,
+                    "message": "User registered successfully",
+                    "user": {
+                        "user_id": user[0],
+                        "username": user[1],
+                        "email": user[2],
+                        "full_name": user[3],
+                        "role": user[4],
+                        "created_at": user[5]
+                    },
+                    "token": token
+                }
+                
+        except Exception as e:
+            print(f"❌ Error registering user: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+    
+    async def login_user(self, username: str, password: str):
+        """Login a user."""
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Get user by username
+                cur.execute(
+                    """
+                    SELECT user_id, username, password_hash, email, full_name, role, is_active, avatar_url
+                    FROM users
+                    WHERE username = %s
+                    """,
+                    (username,)
+                )
+                
+                user = cur.fetchone()
+                
+                if not user:
+                    return {"success": False, "error": "Invalid username or password"}
+                
+                # Check if user is active
+                if not user[6]:
+                    return {"success": False, "error": "User account is inactive"}
+                
+                # Verify password
+                if not bcrypt.checkpw(password.encode('utf-8'), user[2].encode('utf-8')):
+                    return {"success": False, "error": "Invalid username or password"}
+                
+                # Update last login
+                cur.execute(
+                    "UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE user_id = %s",
+                    (user[0],)
+                )
+                conn.commit()
+                
+                # Generate JWT token
+                token = self.create_access_token(
+                    data={
+                        "user_id": str(user[0]),
+                        "username": user[1],
+                        "role": user[5]
+                    }
+                )
+                
+                return {
+                    "success": True,
+                    "message": "Login successful",
+                    "user": {
+                        "user_id": user[0],
+                        "username": user[1],
+                        "email": user[3],
+                        "full_name": user[4],
+                        "role": user[5],
+                        "avatar_url": user[7]
+                    },
+                    "token": token
+                }
+                
+        except Exception as e:
+            print(f"❌ Error logging in user: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+    
+    async def get_user_by_id(self, user_id: str):
+        """Get user by ID."""
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT user_id, username, email, full_name, role, is_active, 
+                           last_login, created_at, updated_at, avatar_url
+                    FROM users
+                    WHERE user_id = %s
+                    """,
+                    (user_id,)
+                )
+                
+                user = cur.fetchone()
+                
+                if not user:
+                    return {"success": False, "error": "User not found"}
+                
+                return {
+                    "success": True,
+                    "user": {
+                        "user_id": user[0],
+                        "username": user[1],
+                        "email": user[2],
+                        "full_name": user[3],
+                        "role": user[4],
+                        "is_active": user[5],
+                        "last_login": user[6],
+                        "created_at": user[7],
+                        "updated_at": user[8],
+                        "avatar_url": user[9]
+                    }
+                }
+                
+        except Exception as e:
+            print(f"❌ Error getting user: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+    
+    async def update_user_profile(self, user_id: str, data: Dict[str, Any]):
+        """Update user profile."""
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Check if user exists
+                cur.execute("SELECT user_id FROM users WHERE user_id = %s", (user_id,))
+                if not cur.fetchone():
+                    return {"success": False, "error": "User not found"}
+                
+                # Check if email is already taken
+                if "email" in data:
+                    cur.execute(
+                        "SELECT user_id FROM users WHERE email = %s AND user_id != %s",
+                        (data["email"], user_id)
+                    )
+                    if cur.fetchone():
+                        return {"success": False, "error": "Email already in use"}
+                
+                # Build update query
+                update_fields = []
+                params = []
+                
+                if "full_name" in data:
+                    update_fields.append("full_name = %s")
+                    params.append(data["full_name"])
+                
+                if "email" in data:
+                    update_fields.append("email = %s")
+                    params.append(data["email"])
+                
+                if "avatar_url" in data:
+                    update_fields.append("avatar_url = %s")
+                    params.append(data["avatar_url"])
+                
+                if not update_fields:
+                    return {"success": False, "error": "No fields to update"}
+                
+                # Add updated_at
+                update_fields.append("updated_at = CURRENT_TIMESTAMP")
+                
+                # Add user_id for WHERE clause
+                params.append(user_id)
+                
+                # Execute update
+                query = f"""
+                UPDATE users
+                SET {", ".join(update_fields)}
+                WHERE user_id = %s
+                RETURNING user_id, username, email, full_name, role, avatar_url
+                """
+                
+                cur.execute(query, params)
+                updated_user = cur.fetchone()
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "message": "Profile updated successfully",
+                    "user": {
+                        "user_id": updated_user[0],
+                        "username": updated_user[1],
+                        "email": updated_user[2],
+                        "full_name": updated_user[3],
+                        "role": updated_user[4],
+                        "avatar_url": updated_user[5]
+                    }
+                }
+                
+        except Exception as e:
+            print(f"❌ Error updating user profile: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+    
+    async def change_password(self, user_id: str, current_password: str, new_password: str):
+        """Change user password."""
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Get current password hash
+                cur.execute(
+                    "SELECT password_hash FROM users WHERE user_id = %s",
+                    (user_id,)
+                )
+                
+                result = cur.fetchone()
+                if not result:
+                    return {"success": False, "error": "User not found"}
+                
+                current_hash = result[0]
+                
+                # Verify current password
+                if not bcrypt.checkpw(current_password.encode('utf-8'), current_hash.encode('utf-8')):
+                    return {"success": False, "error": "Current password is incorrect"}
+                
+                # Hash new password
+                new_hash = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt())
+                
+                # Update password
+                cur.execute(
+                    """
+                    UPDATE users
+                    SET password_hash = %s, updated_at = CURRENT_TIMESTAMP
+                    WHERE user_id = %s
+                    """,
+                    (new_hash.decode('utf-8'), user_id)
+                )
+                
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "message": "Password changed successfully"
+                }
+                
+        except Exception as e:
+            print(f"❌ Error changing password: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+    
+    async def update_avatar(self, user_id: str, avatar_url: str):
+        """
+        Update user's avatar URL.
+        
+        Args:
+            user_id: User ID to update
+            avatar_url: New avatar URL
+            
+        Returns:
+            Dictionary with success status and message
+        """
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Check if user exists and get current avatar
+                cur.execute("SELECT user_id, avatar_url FROM users WHERE user_id = %s", (user_id,))
+                user_data = cur.fetchone()
+                if not user_data:
+                    return {"success": False, "error": "User not found"}
+                
+                # Keep track of old avatar for possible deletion
+                old_avatar_url = user_data[1]
+                
+                # Update avatar
+                cur.execute(
+                    """
+                    UPDATE users
+                    SET avatar_url = %s, updated_at = CURRENT_TIMESTAMP
+                    WHERE user_id = %s
+                    RETURNING user_id, username, avatar_url
+                    """,
+                    (avatar_url, user_id)
+                )
+                
+                updated_user = cur.fetchone()
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "message": "Avatar updated successfully",
+                    "user": {
+                        "user_id": updated_user[0],
+                        "username": updated_user[1],
+                        "avatar_url": updated_user[2]
+                    },
+                    "old_avatar_url": old_avatar_url
+                }
+                
+        except Exception as e:
+            print(f"❌ Error updating avatar: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+    
+    def create_access_token(self, data: dict, expires_delta: Optional[timedelta] = None):
+        """Create a JWT access token."""
+        to_encode = data.copy()
+        if expires_delta:
+            expire = datetime.utcnow() + expires_delta
+        else:
+            expire = datetime.utcnow() + timedelta(hours=JWT_EXPIRATION_HOURS)
+        
+        to_encode.update({"exp": expire.timestamp()})
+        encoded_jwt = jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)
+        return encoded_jwt
+    
+    async def verify_jwt_token(self, token: str):
+        """Verify a JWT token."""
+        try:
+            payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+            return payload
+        except jwt.PyJWTError:
+            return None
+    # =============== ADMIN FUNCTIONS ===============
+
+    async def get_all_users(self, limit: int = 20, offset: int = 0) -> Dict[str, Any]:
+        """
+        Get all users with pagination.
+        
+        Args:
+            limit: Maximum number of users to return
+            offset: Number of users to skip
+            
+        Returns:
+            Dictionary with success status, users list, and count
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            users = []
+            total_count = 0
+            
+            with conn.cursor() as cur:
+                # Get total count
+                cur.execute("SELECT COUNT(*) FROM users")
+                total_count = cur.fetchone()[0]
+                
+                # Get paginated users
+                cur.execute("""
+                    SELECT 
+                        user_id, username, email, full_name, role, 
+                        created_at, last_login, is_active, avatar_url
+                    FROM users
+                    ORDER BY created_at DESC
+                    LIMIT %s OFFSET %s
+                """, (limit, offset))
+                
+                for row in cur.fetchall():
+                    users.append({
+                        "user_id": str(row[0]),
+                        "username": row[1],
+                        "email": row[2],
+                        "full_name": row[3],
+                        "role": row[4],
+                        "created_at": row[5].isoformat() if row[5] else None,
+                        "last_login": row[6].isoformat() if row[6] else None,
+                        "is_active": row[7],
+                        "avatar_url": row[8]
+                    })
+            
+            return {
+                "success": True, 
+                "users": users, 
+                "total": total_count,
+                "page": (offset // limit) + 1,
+                "total_pages": (total_count + limit - 1) // limit  # Ceiling division
+            }
+        
+        except Exception as e:
+            return {"success": False, "error": f"Failed to retrieve users: {str(e)}"}
+        finally:
+            if conn:
+                conn.close()
+
+    async def update_user_role(self, user_id: str, new_role: str) -> Dict[str, Any]:
+        """
+        Update a user's role.
+        
+        Args:
+            user_id: ID of the user to update
+            new_role: New role for the user ('user' or 'admin')
+            
+        Returns:
+            Dictionary with success status and message
+        """
+        if new_role not in ['user', 'admin']:
+            return {"success": False, "error": "Invalid role specified"}
+        
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            with conn.cursor() as cur:
+                # Check if user exists
+                cur.execute("SELECT 1 FROM users WHERE user_id = %s", (user_id,))
+                if not cur.fetchone():
+                    return {"success": False, "error": "User not found"}
+                
+                # Update user role
+                cur.execute("""
+                    UPDATE users 
+                    SET role = %s::user_role
+                    WHERE user_id = %s
+                """, (new_role, user_id))
+                
+                conn.commit()
+            
+            return {"success": True, "message": f"User role updated to {new_role}"}
+        
+        except Exception as e:
+            return {"success": False, "error": f"Failed to update user role: {str(e)}"}
+        finally:
+            if conn:
+                conn.close()
+
+    async def admin_create_user(
+        self, username: str, email: str, password: str, 
+        full_name: str = "", role: str = "user"
+    ) -> Dict[str, Any]:
+        """
+        Create a new user (admin function).
+        
+        Args:
+            username: Username for the new user
+            email: Email for the new user
+            password: Password for the new user
+            full_name: Full name for the new user
+            role: Role for the new user ('user' or 'admin')
+            
+        Returns:
+            Dictionary with success status and user_id if successful
+        """
+        if role not in ['user', 'admin']:
+            return {"success": False, "error": "Invalid role specified"}
+        
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            # Check if username or email already exists
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM users WHERE username = %s OR email = %s", 
+                    (username, email)
+                )
+                if cur.fetchone():
+                    return {"success": False, "error": "Username or email already exists"}
+                
+                # Hash the password
+                password_hash = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+                
+                # Insert new user
+                cur.execute("""
+                    INSERT INTO users (username, email, password_hash, full_name, role)
+                    VALUES (%s, %s, %s, %s, %s::user_role)
+                    RETURNING user_id
+                """, (username, email, password_hash, full_name, role))
+                
+                user_id = cur.fetchone()[0]
+                conn.commit()
+            
+            return {"success": True, "user_id": str(user_id), "message": "User created successfully"}
+        
+        except Exception as e:
+            return {"success": False, "error": f"Failed to create user: {str(e)}"}
+        finally:
+            if conn:
+                conn.close()
+
+    async def admin_get_user_by_id(self, user_id: str) -> Dict[str, Any]:
+        """
+        Get user details by ID (admin function).
+        
+        Args:
+            user_id: ID of the user to retrieve
+            
+        Returns:
+            Dictionary with success status and user details if successful
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT 
+                        user_id, username, email, full_name, role, 
+                        created_at, last_login, is_active, avatar_url
+                    FROM users
+                    WHERE user_id = %s
+                """, (user_id,))
+                
+                row = cur.fetchone()
+                if not row:
+                    return {"success": False, "error": "User not found"}
+                
+                user = {
+                    "user_id": str(row[0]),
+                    "username": row[1],
+                    "email": row[2],
+                    "full_name": row[3],
+                    "role": row[4],
+                    "created_at": row[5].isoformat() if row[5] else None,
+                    "last_login": row[6].isoformat() if row[6] else None,
+                    "is_active": row[7],
+                    "avatar_url": row[8]
+                }
+            
+            return {"success": True, "user": user}
+        
+        except Exception as e:
+            return {"success": False, "error": f"Failed to retrieve user: {str(e)}"}
+        finally:
+            if conn:
+                conn.close()
+
+    async def admin_update_user(
+        self, user_id: str, 
+        username: Optional[str] = None, 
+        email: Optional[str] = None,
+        full_name: Optional[str] = None,
+        role: Optional[str] = None,
+        avatar_url: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Update user information (admin function).
+        
+        Args:
+            user_id: ID of the user to update
+            username: New username (optional)
+            email: New email (optional)
+            full_name: New full name (optional)
+            role: New role (optional)
+            avatar_url: New avatar URL (optional)
+            
+        Returns:
+            Dictionary with success status and message
+        """
+        if role is not None and role not in ['user', 'admin']:
+            return {"success": False, "error": "Invalid role specified"}
+        
+        # Check if there's anything to update
+        update_fields = {}
+        if username is not None:
+            update_fields["username"] = username
+        if email is not None:
+            update_fields["email"] = email
+        if full_name is not None:
+            update_fields["full_name"] = full_name
+        if role is not None:
+            update_fields["role"] = f"{role}::user_role"
+        if avatar_url is not None:
+            update_fields["avatar_url"] = avatar_url
+        
+        if not update_fields:
+            return {"success": False, "error": "No fields provided for update"}
+        
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            with conn.cursor() as cur:
+                # Check if user exists
+                cur.execute("SELECT 1 FROM users WHERE user_id = %s", (user_id,))
+                if not cur.fetchone():
+                    return {"success": False, "error": "User not found"}
+                
+                # Check for username/email conflicts
+                if username or email:
+                    query = "SELECT 1 FROM users WHERE user_id != %s AND ("
+                    params = [user_id]
+                    conditions = []
+                    
+                    if username:
+                        conditions.append("username = %s")
+                        params.append(username)
+                    if email:
+                        conditions.append("email = %s")
+                        params.append(email)
+                    
+                    query += " OR ".join(conditions) + ")"
+                    
+                    cur.execute(query, tuple(params))
+                    if cur.fetchone():
+                        return {"success": False, "error": "Username or email already in use"}
+                
+                # Build and execute the update query
+                set_clauses = []
+                params = []
+                
+                for key, value in update_fields.items():
+                    if key == "role":
+                        set_clauses.append(f"{key} = {value}")
+                    else:
+                        set_clauses.append(f"{key} = %s")
+                        params.append(value)
+                
+                query = f"UPDATE users SET {', '.join(set_clauses)} WHERE user_id = %s"
+                params.append(user_id)
+                
+                cur.execute(query, tuple(params))
+                conn.commit()
+            
+            return {"success": True, "message": "User updated successfully"}
+        
+        except Exception as e:
+            return {"success": False, "error": f"Failed to update user: {str(e)}"}
+        finally:
+            if conn:
+                conn.close()
+
+    async def admin_delete_user(self, user_id: str, soft_delete: bool = True) -> Dict[str, Any]:
+        """
+        Delete or deactivate a user (admin function).
+        
+        Args:
+            user_id: ID of the user to delete
+            soft_delete: If True, deactivate the user instead of deleting
+            
+        Returns:
+            Dictionary with success status and message
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            with conn.cursor() as cur:
+                # Check if user exists
+                cur.execute("SELECT 1 FROM users WHERE user_id = %s", (user_id,))
+                if not cur.fetchone():
+                    return {"success": False, "error": "User not found"}
+                
+                if soft_delete:
+                    # Soft delete (deactivate)
+                    cur.execute("""
+                        UPDATE users 
+                        SET is_active = FALSE
+                        WHERE user_id = %s
+                    """, (user_id,))
+                    message = "User deactivated successfully"
+                else:
+                    # Hard delete (cascade will handle related records)
+                    cur.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+                    message = "User deleted successfully"
+                
+                conn.commit()
+            
+            return {"success": True, "message": message}
+        
+        except Exception as e:
+            return {"success": False, "error": f"Failed to delete user: {str(e)}"}
+        finally:
+            if conn:
+                conn.close()
+
+    async def admin_toggle_user_status(self, user_id: str) -> Dict[str, Any]:
+        """
+        Toggle a user's active status (admin function).
+        
+        Args:
+            user_id: ID of the user to toggle status
+            
+        Returns:
+            Dictionary with success status, message, and new status
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            new_status = None
+            
+            with conn.cursor() as cur:
+                # Check if user exists and get current status
+                cur.execute("SELECT is_active FROM users WHERE user_id = %s", (user_id,))
+                row = cur.fetchone()
+                if not row:
+                    return {"success": False, "error": "User not found"}
+                
+                current_status = row[0]
+                new_status = not current_status
+                
+                # Toggle status
+                cur.execute("""
+                    UPDATE users 
+                    SET is_active = %s
+                    WHERE user_id = %s
+                """, (new_status, user_id))
+                
+                conn.commit()
+            
+            status_text = "activated" if new_status else "deactivated"
+            return {
+                "success": True, 
+                "message": f"User {status_text} successfully", 
+                "is_active": new_status
+            }
+        
+        except Exception as e:
+            return {"success": False, "error": f"Failed to toggle user status: {str(e)}"}
+        finally:
+            if conn:
+                conn.close()
+
+    async def admin_reset_user_password(self, user_id: str, new_password: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Reset a user's password (admin function).
+        
+        Args:
+            user_id: ID of the user to reset password
+            new_password: New password (if None, a random password will be generated)
+            
+        Returns:
+            Dictionary with success status, message, and new password if generated
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            # Generate random password if not provided
+            generated_password = None
+            if new_password is None:
+                # Generate a secure random password
+                alphabet = string.ascii_letters + string.digits
+                generated_password = ''.join(secrets.choice(alphabet) for _ in range(12))
+                new_password = generated_password
+            
+            with conn.cursor() as cur:
+                # Check if user exists
+                cur.execute("SELECT 1 FROM users WHERE user_id = %s", (user_id,))
+                if not cur.fetchone():
+                    return {"success": False, "error": "User not found"}
+                
+                # Hash the new password
+                password_hash = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+                
+                # Update password
+                cur.execute("""
+                    UPDATE users 
+                    SET password_hash = %s
+                    WHERE user_id = %s
+                """, (password_hash, user_id))
+                
+                conn.commit()
+            
+            result = {
+                "success": True,
+                "message": "Password reset successfully"
+            }
+            
+            if generated_password:
+                result["generated_password"] = generated_password
+                
+            return result
+        
+        except Exception as e:
+            return {"success": False, "error": f"Failed to reset password: {str(e)}"}
+        finally:
+            if conn:
+                conn.close()
+
+    async def get_admin_stats(self) -> Dict[str, Any]:
+        """
+        Get system statistics for admin dashboard.
+        
+        Returns:
+            Dictionary with various system statistics
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            stats = {}
+            
+            with conn.cursor() as cur:
+                # User statistics
+                cur.execute("SELECT COUNT(*) FROM users")
+                stats["total_users"] = cur.fetchone()[0]
+                
+                cur.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'::user_role")
+                stats["admin_users"] = cur.fetchone()[0]
+                
+                cur.execute("SELECT COUNT(*) FROM users WHERE is_active = TRUE")
+                stats["active_users"] = cur.fetchone()[0]
+                
+                # New users in last 7 days
+                cur.execute("""
+                    SELECT COUNT(*) FROM users 
+                    WHERE created_at >= NOW() - INTERVAL '7 days'
+                """)
+                stats["new_users_last_7_days"] = cur.fetchone()[0]
+                
+                # User logins in last 7 days
+                cur.execute("""
+                    SELECT COUNT(*) FROM users 
+                    WHERE last_login >= NOW() - INTERVAL '7 days'
+                """)
+                stats["active_users_last_7_days"] = cur.fetchone()[0]
+                
+                # Check if books table exists
+                cur.execute("""
+                    SELECT EXISTS (
+                        SELECT FROM information_schema.tables 
+                        WHERE table_name = 'books'
+                    )
+                """)
+                
+                if cur.fetchone()[0]:
+                    # Book statistics
+                    cur.execute("SELECT COUNT(*) FROM books")
+                    stats["total_books"] = cur.fetchone()[0]
+                
+                # Check if chat_history table exists
+                cur.execute("""
+                    SELECT EXISTS (
+                        SELECT FROM information_schema.tables 
+                        WHERE table_name = 'chat_sessions'
+                    )
+                """)
+                
+                if cur.fetchone()[0]:
+                    # Chat statistics
+                    cur.execute("SELECT COUNT(*) FROM chat_sessions")
+                    stats["total_chat_sessions"] = cur.fetchone()[0]
+                    
+                    cur.execute("""
+                        SELECT COUNT(*) FROM chat_sessions 
+                        WHERE created_at >= NOW() - INTERVAL '7 days'
+                    """)
+                    stats["new_chat_sessions_last_7_days"] = cur.fetchone()[0]
+                
+                # Check if bookshelf table exists
+                cur.execute("""
+                    SELECT EXISTS (
+                        SELECT FROM information_schema.tables 
+                        WHERE table_name = 'bookshelf'
+                    )
+                """)
+                
+                if cur.fetchone()[0]:
+                    # Bookshelf statistics
+                    cur.execute("SELECT COUNT(*) FROM bookshelf")
+                    stats["total_bookshelf_items"] = cur.fetchone()[0]
+                
+                # Check if favorites table exists
+                cur.execute("""
+                    SELECT EXISTS (
+                        SELECT FROM information_schema.tables 
+                        WHERE table_name = 'favorites'
+                    )
+                """)
+                
+                if cur.fetchone()[0]:
+                    # Favorites statistics
+                    cur.execute("SELECT COUNT(*) FROM favorites")
+                    stats["total_favorites"] = cur.fetchone()[0]
+            
+            return {"success": True, "stats": stats}
+        
+        except Exception as e:
+            return {"success": False, "error": f"Failed to get admin statistics: {str(e)}"}
+        finally:
+            if conn:
+                conn.close()
+
+
+# Dependency to inject the UserService
+def get_user_service():
+    """
+    Dependency for injecting the UserService.
+    """
+    return UserService()

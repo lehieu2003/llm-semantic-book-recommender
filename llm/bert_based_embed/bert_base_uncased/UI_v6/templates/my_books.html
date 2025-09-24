@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>📚 Sách của tôi - Smart Book Recommender</title>
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/my_books.css') }}"
+    />
+  </head>
+  <body>
+    <!-- Header -->
+    <header class="header">
+      <div class="header-container">
+        <a href="/" class="logo">
+          <span>📚</span>
+          Smart Book Recommender
+        </a>
+        <nav class="nav-actions">
+          <a href="/" class="btn btn-outline">🏠 Trang chủ</a>
+          <a href="/chat" class="btn btn-outline">💬 Chat</a>
+          <a href="/profile" class="btn btn-outline">👤 Hồ sơ</a>
+          <button onclick="logout()" class="btn btn-outline">
+            🚪 Đăng xuất
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-container">
+      <!-- Page Header -->
+      <div class="page-header">
+        <h1 class="page-title">📚 Sách của tôi</h1>
+        <p class="page-subtitle">Quản lý sách yêu thích và tủ sách cá nhân</p>
+      </div>
+
+      <!-- Stats Cards -->
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-icon">❤️</div>
+          <div class="stat-number" id="favoriteCount">0</div>
+          <div class="stat-label">Sách yêu thích</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon">📚</div>
+          <div class="stat-number" id="totalBooks">0</div>
+          <div class="stat-label">Tổng sách trong tủ</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon">📖</div>
+          <div class="stat-number" id="currentlyReading">0</div>
+          <div class="stat-label">Đang đọc</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon">✅</div>
+          <div class="stat-number" id="readBooks">0</div>
+          <div class="stat-label">Đã đọc xong</div>
+        </div>
+      </div>
+
+      <!-- Tab Navigation -->
+      <div class="tab-navigation">
+        <div class="tab-buttons">
+          <button class="tab-btn active" onclick="showTab('favorites')">
+            ❤️ Sách yêu thích
+          </button>
+          <button class="tab-btn" onclick="showTab('bookshelf')">
+            📚 Tủ sách
+          </button>
+        </div>
+
+        <!-- Filter Controls -->
+        <div class="filter-controls">
+          <div class="filter-group">
+            <label for="statusFilter">Trạng thái:</label>
+            <select
+              id="statusFilter"
+              class="filter-select"
+              onchange="applyFilters()"
+            >
+              <option value="">Tất cả</option>
+              <option value="want_to_read">Muốn đọc</option>
+              <option value="currently_reading">Đang đọc</option>
+              <option value="read">Đã đọc</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label for="sortBy">Sắp xếp:</label>
+            <select id="sortBy" class="filter-select" onchange="applyFilters()">
+              <option value="added_at">Mới nhất</option>
+              <option value="title">Tên sách</option>
+              <option value="authors">Tác giả</option>
+              <option value="rating">Đánh giá</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <input
+              type="text"
+              id="searchInput"
+              class="search-input"
+              placeholder="Tìm kiếm sách..."
+              onkeyup="searchBooks()"
+            />
+          </div>
+        </div>
+
+        <!-- Tab Content -->
+        <div class="tab-content">
+          <!-- Favorites Tab -->
+          <div id="favorites" class="tab-pane active">
+            <div id="favoritesContent" class="loading">
+              Đang tải danh sách yêu thích...
+            </div>
+          </div>
+
+          <!-- Bookshelf Tab -->
+          <div id="bookshelf" class="tab-pane">
+            <div id="bookshelfContent" class="loading">Đang tải tủ sách...</div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Edit Book Modal -->
+    <div id="editBookModal" class="modal">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Chỉnh sửa thông tin sách</h3>
+          <span class="close" onclick="closeEditModal()">&times;</span>
+        </div>
+        <form id="editBookForm">
+          <div class="form-group">
+            <label class="form-label">Trạng thái:</label>
+            <select id="editStatus" class="form-input">
+              <option value="want_to_read">Muốn đọc</option>
+              <option value="currently_reading">Đang đọc</option>
+              <option value="read">Đã đọc</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Đánh giá cá nhân (1-5):</label>
+            <input
+              type="number"
+              id="editRating"
+              class="form-input"
+              min="1"
+              max="5"
+              step="0.1"
+            />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Ghi chú:</label>
+            <textarea
+              id="editNotes"
+              class="form-textarea"
+              placeholder="Thêm ghi chú về cuốn sách..."
+            ></textarea>
+          </div>
+          <div class="form-group" id="favoriteFields" style="display: none">
+            <label class="form-label">Lý do yêu thích:</label>
+            <textarea
+              id="editFavoriteReason"
+              class="form-textarea"
+              placeholder="Tại sao bạn yêu thích cuốn sách này?"
+            ></textarea>
+          </div>
+          <div class="modal-actions">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              onclick="closeEditModal()"
+            >
+              Hủy
+            </button>
+            <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/my_books.js') }}"></script>
+  </body>
+</html>

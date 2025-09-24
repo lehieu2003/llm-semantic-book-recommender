@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Thể loại sách - Book Recommendations</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/categories.css') }}"
+    />
+  </head>
+  <body>
+    <nav class="navbar">
+      <div class="nav-container">
+        <a href="/" class="logo">📚 BookRec</a>
+        <div class="nav-menu">
+          <a href="/explore" class="nav-link">Khám phá</a>
+          <a href="/categories" class="nav-link active">Thể loại</a>
+          <a href="/bestsellers" class="nav-link">Bestseller</a>
+        </div>
+        <div class="user-menu">
+          {% if session.user_id %}
+          <span class="user-name">{{ session.username }}</span>
+          <a href="/profile" class="nav-link">Profile</a>
+          <a href="/logout" class="nav-link">Đăng xuất</a>
+          {% else %}
+          <a href="/login" class="nav-link">Đăng nhập</a>
+          <a href="/register" class="nav-link">Đăng ký</a>
+          {% endif %}
+        </div>
+      </div>
+    </nav>
+
+    <div class="container">
+      <div class="page-header">
+        <h1 class="page-title">Thể loại sách</h1>
+        <p class="page-subtitle">
+          Khám phá những thể loại sách đa dạng và tìm kiếm cuốn sách phù hợp với
+          sở thích của bạn
+        </p>
+      </div>
+
+      <div class="search-section">
+        <div class="search-box">
+          <input
+            type="text"
+            id="categorySearch"
+            class="search-input"
+            placeholder="Tìm kiếm thể loại sách..."
+          />
+        </div>
+      </div>
+
+      <div id="categoriesContainer">
+        <div class="loading">
+          <div>🔄 Đang tải danh sách thể loại...</div>
+        </div>
+      </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/categories.js') }}"></script>
+  </body>
+</html>

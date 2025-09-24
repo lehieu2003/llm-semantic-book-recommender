@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>🔍 Khám phá - Smart Book Recommender</title>
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/explore.css') }}"
+    />
+  </head>
+  <body>
+    <!-- Header -->
+    <header class="header">
+      <div class="header-container">
+        <div class="logo-section">
+          <a href="/" class="logo">📚 BookFinder</a>
+        </div>
+
+        <nav class="nav-menu">
+          <a href="/" class="nav-link">Trang chủ</a>
+          <a href="/explore" class="nav-link active">Khám phá</a>
+          <a href="/categories" class="nav-link">Thể loại</a>
+          <a href="/bestsellers" class="nav-link">Bestseller</a>
+        </nav>
+
+        <div class="auth-section" id="authSection">
+          <!-- Will be populated by JavaScript -->
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Page Header -->
+      <div class="page-header">
+        <h1 class="page-title">🔍 Khám phá sách</h1>
+        <p class="page-subtitle">
+          Tìm hiểu những cuốn sách mới nhất và thú vị nhất
+        </p>
+      </div>
+
+      <!-- Search and Filters -->
+      <div class="search-filters">
+        <div class="search-container">
+          <input
+            type="text"
+            class="search-input"
+            placeholder="Tìm kiếm sách theo tên, tác giả..."
+            id="searchInput"
+          />
+          <button class="search-btn" onclick="performSearch()">
+            🔍 Tìm kiếm
+          </button>
+        </div>
+
+        <div class="filters">
+          <div class="filter-group">
+            <label for="sortSelect">Sắp xếp:</label>
+            <select
+              id="sortSelect"
+              class="filter-select"
+              onchange="applySorting()"
+            >
+              <option value="rating">Đánh giá cao nhất</option>
+              <option value="popularity">Phổ biến nhất</option>
+              <option value="newest">Mới nhất</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label for="limitSelect">Hiển thị:</label>
+            <select
+              id="limitSelect"
+              class="filter-select"
+              onchange="changeLimit()"
+            >
+              <option value="20">20 sách</option>
+              <option value="40">40 sách</option>
+              <option value="60">60 sách</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Categories -->
+      <div class="quick-categories">
+        <a href="/category/fiction" class="category-pill"> 📖 Tiểu thuyết </a>
+        <a href="/category/science" class="category-pill"> 🔬 Khoa học </a>
+        <a href="/category/business" class="category-pill"> 💼 Kinh doanh </a>
+        <a href="/category/history" class="category-pill"> 🏛️ Lịch sử </a>
+        <a href="/category/romance" class="category-pill"> 💝 Lãng mạn </a>
+        <a href="/category/technology" class="category-pill"> 💻 Công nghệ </a>
+      </div>
+
+      <!-- Stats Bar -->
+      <div class="stats-bar" id="statsBar">
+        <div class="stat-item">
+          <span class="stat-number" id="totalBooks">-</span>
+          <span class="stat-label">Cuốn sách đang xu hướng</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-number" id="currentPage">-</span>
+          <span class="stat-label">Trang hiện tại</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-number" id="totalPages">-</span>
+          <span class="stat-label">Tổng số trang</span>
+        </div>
+      </div>
+
+      <!-- Trending Books Section -->
+      <section class="section">
+        <div class="section-header">
+          <h2 class="section-title">📈 Sách đang xu hướng</h2>
+        </div>
+
+        <div class="book-grid" id="trendingBooks">
+          <div class="loading">
+            <div class="spinner"></div>
+            Đang tải sách xu hướng...
+          </div>
+        </div>
+
+        <!-- Pagination -->
+        <div class="pagination" id="pagination" style="display: none">
+          <!-- Will be populated by JavaScript -->
+        </div>
+      </section>
+    </main>
+
+    <script src="{{ url_for('static', filename='js/explore.js') }}"></script>
+  </body>
+</html>

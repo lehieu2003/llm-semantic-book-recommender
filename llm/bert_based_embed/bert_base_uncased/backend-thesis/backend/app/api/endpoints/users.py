@@ -1,0 +1,177 @@
+from fastapi import APIRouter, Depends, HTTPException, Body, Path, Query, File, UploadFile, Form
+from typing import List, Dict, Optional
+from pydantic import BaseModel
+
+from app.services.user_service import UserService, get_user_service
+from app.schemas.user import UserCreate, UserLogin, UserUpdate, User, PasswordChange, Token
+from app.utils.file_utils import save_avatar_file, delete_avatar_file
+from app.api.dependencies import get_current_user, get_admin_user
+
+router = APIRouter()
+
+@router.post("/register", response_model=Dict)
+async def register_user(
+    user_data: UserCreate,
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Register a new user.
+    """
+    result = await user_service.register_user(
+        username=user_data.username,
+        email=user_data.email,
+        password=user_data.password,
+        full_name=user_data.full_name
+    )
+    
+    if not result["success"]:
+        if "already exists" in result.get("error", ""):
+            raise HTTPException(status_code=400, detail=result["error"])
+        raise HTTPException(status_code=500, detail=result["error"])
+    
+    return result
+
+@router.post("/login", response_model=Dict)
+async def login_user(
+    login_data: UserLogin,
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Login a user.
+    """
+    result = await user_service.login_user(
+        username=login_data.username,
+        password=login_data.password
+    )
+    
+    if not result["success"]:
+        raise HTTPException(status_code=401, detail=result["error"])
+    
+    return result
+
+@router.get("/me", response_model=Dict)
+async def get_my_profile(
+    current_user: dict = Depends(get_current_user),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Get current user profile.
+    """
+    user_id = current_user.get("user_id")
+    result = await user_service.get_user_by_id(user_id=user_id)
+    
+    if not result["success"]:
+        raise HTTPException(status_code=404, detail=result["error"])
+    
+    return result
+
+@router.put("/me", response_model=Dict)
+async def update_user_profile(
+    user_data: UserUpdate = Body(...),
+    current_user: dict = Depends(get_current_user),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Update user profile.
+    """
+    user_id = current_user.get("user_id")
+    result = await user_service.update_user_profile(
+        user_id=user_id,
+        data={
+            "full_name": user_data.full_name,
+            "email": user_data.email,
+            "avatar_url": user_data.avatar_url
+        }
+    )
+    
+    if not result["success"]:
+        if "already in use" in result.get("error", ""):
+            raise HTTPException(status_code=400, detail=result["error"])
+        raise HTTPException(status_code=500, detail=result["error"])
+    
+    return result
+
+@router.put("/change-password", response_model=Dict)
+async def change_password(
+    password_data: PasswordChange = Body(...),
+    current_user: dict = Depends(get_current_user),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Change user password.
+    """
+    user_id = current_user.get("user_id")
+    result = await user_service.change_password(
+        user_id=user_id,
+        current_password=password_data.current_password,
+        new_password=password_data.new_password
+    )
+    
+    if not result["success"]:
+        if "incorrect" in result.get("error", ""):
+            raise HTTPException(status_code=400, detail=result["error"])
+        raise HTTPException(status_code=500, detail=result["error"])
+    
+    return result
+
+class AvatarUpdate(BaseModel):
+    """Schema for avatar update."""
+    avatar_url: str
+
+@router.put("/avatar", response_model=Dict)
+async def update_avatar(
+    avatar_data: AvatarUpdate = Body(...),
+    current_user: dict = Depends(get_current_user),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Update user avatar with URL.
+    """
+    user_id = current_user.get("user_id")
+    result = await user_service.update_avatar(
+        user_id=user_id,
+        avatar_url=avatar_data.avatar_url
+    )
+    
+    if not result["success"]:
+        raise HTTPException(status_code=500, detail=result["error"])
+    
+    return result
+
+@router.post("/avatar/upload", response_model=Dict)
+async def upload_avatar(
+    file: UploadFile = File(..., description="Avatar image file"),
+    current_user: dict = Depends(get_current_user),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Upload avatar image file.
+    
+    This endpoint allows uploading an image file to use as avatar.
+    The file will be saved and a URL will be generated.
+    """
+    # Validate file type
+    if not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="File must be an image")
+    
+    # Save the uploaded file
+    avatar_url = await save_avatar_file(file)
+    if not avatar_url:
+        raise HTTPException(status_code=500, detail="Failed to save avatar file")
+    
+    # Update user's avatar in database
+    user_id = current_user.get("user_id")
+    result = await user_service.update_avatar(
+        user_id=user_id,
+        avatar_url=avatar_url
+    )
+    
+    if not result["success"]:
+        raise HTTPException(status_code=500, detail=result["error"])
+    
+    # Delete old avatar file if exists
+    old_avatar_url = result.get("old_avatar_url")
+    if old_avatar_url and "/static/avatars/" in old_avatar_url:
+        await delete_avatar_file(old_avatar_url)
+    
+    return result

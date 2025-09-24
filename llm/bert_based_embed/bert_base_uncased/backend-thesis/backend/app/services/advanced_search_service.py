@@ -1,0 +1,421 @@
+"""
+Advanced Search Service
+
+This service provides advanced search capabilities including semantic search,
+keyword search, and hybrid search combining both approaches.
+"""
+
+import psycopg
+import numpy as np
+from typing import List, Dict, Optional, Tuple, Any
+import logging
+from datetime import datetime
+
+from app.core.config import settings
+from app.services.embedding_service import embedding_service
+
+logger = logging.getLogger(__name__)
+
+class AdvancedSearchService:
+    """
+    Service for advanced search operations including semantic and hybrid search.
+    """
+    
+    def __init__(self):
+        self.embedding_service = embedding_service
+    
+    def get_db_conn(self):
+        """Get database connection."""
+        try:
+            return psycopg.connect(
+                host=settings.DB_HOST,
+                dbname=settings.DB_NAME,
+                user=settings.DB_USER,
+                password=settings.DB_PASS,
+                port=settings.DB_PORT
+            )
+        except Exception as e:
+            logger.error(f"❌ Error connecting to DB: {e}")
+            return None
+    
+    async def semantic_search(
+        self, 
+        query: str, 
+        limit: int = 10,
+        threshold: float = 0.5,
+        category_filter: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Perform semantic search on books using embeddings.
+        
+        Args:
+            query: Search query
+            limit: Maximum number of results
+            threshold: Minimum similarity threshold (0.0 to 1.0)
+            category_filter: Optional category to filter by
+            
+        Returns:
+            List of book results with similarity scores
+        """
+        try:
+            # Generate query embedding
+            query_embedding = await self.embedding_service.get_embedding(query)
+            if not query_embedding:
+                logger.warning("Failed to generate query embedding")
+                return []
+            
+            # Get book embeddings from database
+            book_embeddings = await self._get_book_embeddings(category_filter)
+            if not book_embeddings:
+                logger.warning("No book embeddings found in database")
+                return []
+            
+            # Calculate similarities
+            similarities = []
+            for book_data in book_embeddings:
+                if book_data.get('embedding'):
+                    similarity = self.embedding_service.cosine_similarity(
+                        query_embedding, 
+                        book_data['embedding']
+                    )
+                    
+                    if similarity >= threshold:
+                        result = {
+                            'isbn13': book_data['isbn13'],
+                            'title': book_data['title'],
+                            'authors': book_data['authors'],
+                            'description': book_data['description'],
+                            'thumbnail': book_data['thumbnail'],
+                            'average_rating': book_data['average_rating'],
+                            'ratings_count': book_data['ratings_count'],
+                            'published_year': book_data['published_year'],
+                            'categories': book_data['categories'],
+                            'similarity_score': similarity,
+                            'search_type': 'semantic'
+                        }
+                        similarities.append(result)
+            
+            # Sort by similarity and return top results
+            similarities.sort(key=lambda x: x['similarity_score'], reverse=True)
+            return similarities[:limit]
+            
+        except Exception as e:
+            logger.error(f"❌ Error in semantic search: {e}")
+            return []
+    
+    async def keyword_search(
+        self,
+        query: str,
+        limit: int = 10,
+        category_filter: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Perform traditional keyword search.
+        
+        Args:
+            query: Search query
+            limit: Maximum number of results
+            category_filter: Optional category to filter by
+            
+        Returns:
+            List of book results with relevance scores
+        """
+        conn = self.get_db_conn()
+        if not conn:
+            return []
+        
+        try:
+            with conn.cursor() as cur:
+                # Build the base query
+                base_query = """
+                    SELECT isbn13, title, authors, description, thumbnail, 
+                           average_rating, ratings_count, published_year, categories,
+                           (
+                               CASE 
+                                   WHEN LOWER(title) LIKE LOWER(%s) THEN 5
+                                   WHEN LOWER(authors) LIKE LOWER(%s) THEN 4
+                                   WHEN LOWER(description) LIKE LOWER(%s) THEN 2
+                                   WHEN LOWER(categories) LIKE LOWER(%s) THEN 3
+                                   ELSE 1
+                               END
+                           ) as relevance_score
+                    FROM books
+                    WHERE (
+                        LOWER(title) LIKE LOWER(%s)
+                        OR LOWER(authors) LIKE LOWER(%s)
+                        OR LOWER(description) LIKE LOWER(%s)
+                        OR LOWER(categories) LIKE LOWER(%s)
+                    )
+                """
+                
+                params = [f'%{query}%'] * 8
+                
+                # Add category filter if specified
+                if category_filter:
+                    base_query += " AND LOWER(categories) LIKE LOWER(%s)"
+                    params.append(f'%{category_filter}%')
+                
+                base_query += " ORDER BY relevance_score DESC LIMIT %s"
+                params.append(limit)
+                
+                cur.execute(base_query, params)
+                results = []
+                
+                for row in cur.fetchall():
+                    isbn13, title, authors, description, thumbnail, avg_rating, ratings_count, pub_year, categories, score = row
+                    
+                    result = {
+                        'isbn13': isbn13,
+                        'title': title,
+                        'authors': authors,
+                        'description': description or 'Không có mô tả',
+                        'thumbnail': thumbnail,
+                        'average_rating': float(avg_rating) if avg_rating else 0.0,
+                        'ratings_count': ratings_count or 0,
+                        'published_year': pub_year,
+                        'categories': categories,
+                        'relevance_score': score / 5.0,  # Normalize to 0-1
+                        'search_type': 'keyword'
+                    }
+                    results.append(result)
+                
+                return results
+                
+        except Exception as e:
+            logger.error(f"❌ Error in keyword search: {e}")
+            return []
+        finally:
+            conn.close()
+    
+    async def hybrid_search(
+        self,
+        query: str,
+        limit: int = 10,
+        semantic_weight: float = 0.6,
+        keyword_weight: float = 0.4,
+        category_filter: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Combine semantic and keyword search with weighted scoring.
+        
+        Args:
+            query: Search query
+            limit: Maximum number of results
+            semantic_weight: Weight for semantic search results (0.0 to 1.0)
+            keyword_weight: Weight for keyword search results (0.0 to 1.0)
+            category_filter: Optional category to filter by
+            
+        Returns:
+            List of book results with combined scores
+        """
+        try:
+            # Normalize weights
+            total_weight = semantic_weight + keyword_weight
+            if total_weight > 0:
+                semantic_weight = semantic_weight / total_weight
+                keyword_weight = keyword_weight / total_weight
+            
+            # Perform both searches
+            semantic_results = await self.semantic_search(
+                query, limit * 2, category_filter=category_filter
+            )
+            keyword_results = await self.keyword_search(
+                query, limit * 2, category_filter=category_filter
+            )
+            
+            # Combine results
+            combined_scores = {}
+            
+            # Add semantic scores
+            for result in semantic_results:
+                isbn13 = result['isbn13']
+                combined_scores[isbn13] = {
+                    **result,
+                    'final_score': result['similarity_score'] * semantic_weight,
+                    'semantic_score': result['similarity_score'],
+                    'keyword_score': 0.0,
+                    'search_type': 'hybrid'
+                }
+            
+            # Add keyword scores
+            for result in keyword_results:
+                isbn13 = result['isbn13']
+                keyword_score = result['relevance_score'] * keyword_weight
+                
+                if isbn13 in combined_scores:
+                    # Book found in both searches
+                    combined_scores[isbn13]['final_score'] += keyword_score
+                    combined_scores[isbn13]['keyword_score'] = result['relevance_score']
+                else:
+                    # Book only found in keyword search
+                    combined_scores[isbn13] = {
+                        **result,
+                        'final_score': keyword_score,
+                        'semantic_score': 0.0,
+                        'keyword_score': result['relevance_score'],
+                        'search_type': 'hybrid'
+                    }
+            
+            # Sort by final score and return top results
+            final_results = list(combined_scores.values())
+            final_results.sort(key=lambda x: x['final_score'], reverse=True)
+            
+            return final_results[:limit]
+            
+        except Exception as e:
+            logger.error(f"❌ Error in hybrid search: {e}")
+            return []
+    
+    async def _get_book_embeddings(self, category_filter: Optional[str] = None) -> List[Dict[str, Any]]:
+        """
+        Get book data with embeddings from database.
+        
+        Args:
+            category_filter: Optional category to filter by
+            
+        Returns:
+            List of book data with embeddings
+        """
+        conn = self.get_db_conn()
+        if not conn:
+            return []
+        
+        try:
+            with conn.cursor() as cur:
+                # Base query to get books with embeddings
+                query = """
+                    SELECT b.isbn13, b.title, b.authors, b.description, b.thumbnail,
+                           b.average_rating, b.ratings_count, b.published_year, b.categories, 
+                           be.embedding
+                    FROM books b
+                    JOIN book_embeddings_bert_base be ON b.isbn13 = be.book_isbn13
+                    WHERE be.chunk_sequence = 0
+                """
+                
+                params = []
+                
+                # Add category filter if specified
+                if category_filter:
+                    query += " AND LOWER(categories) LIKE LOWER(%s)"
+                    params.append(f'%{category_filter}%')
+                
+                cur.execute(query, params)
+                
+                results = []
+                for row in cur.fetchall():
+                    isbn13, title, authors, description, thumbnail, avg_rating, ratings_count, pub_year, categories, embedding_str = row
+                    
+                    # Parse embedding
+                    embedding = None
+                    if embedding_str:
+                        try:
+                            # Try to parse as JSON or Python literal
+                            if embedding_str.startswith('['):
+                                embedding = eval(embedding_str)  # Safe for list literals
+                            else:
+                                # If stored as comma-separated values
+                                embedding = [float(x.strip()) for x in embedding_str.split(',')]
+                        except Exception as e:
+                            logger.warning(f"Failed to parse embedding for book {isbn13}: {e}")
+                            continue
+                    
+                    if embedding:
+                        book_data = {
+                            'isbn13': isbn13,
+                            'title': title,
+                            'authors': authors,
+                            'description': description or 'Không có mô tả',
+                            'thumbnail': thumbnail,
+                            'average_rating': float(avg_rating) if avg_rating else 0.0,
+                            'ratings_count': ratings_count or 0,
+                            'published_year': pub_year,
+                            'categories': categories,
+                            'embedding': embedding
+                        }
+                        results.append(book_data)
+                
+                return results
+                
+        except Exception as e:
+            logger.error(f"❌ Error getting book embeddings: {e}")
+            return []
+        finally:
+            conn.close()
+    
+    async def generate_and_store_embeddings(self, batch_size: int = 50) -> Dict[str, Any]:
+        """
+        Generate embeddings for books that don't have them and store in database.
+        
+        Args:
+            batch_size: Number of books to process in each batch
+            
+        Returns:
+            Statistics about the embedding generation process
+        """
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Get books without embeddings
+                cur.execute("""
+                    SELECT isbn13, title, authors, description
+                    FROM books 
+                    WHERE embedding IS NULL OR embedding = ''
+                    LIMIT %s
+                """, (batch_size,))
+                
+                books = cur.fetchall()
+                if not books:
+                    return {"success": True, "message": "All books already have embeddings", "processed": 0}
+                
+                # Generate embeddings
+                texts = []
+                book_ids = []
+                
+                for book in books:
+                    isbn13, title, authors, description = book
+                    # Combine title, authors and description for embedding
+                    text = f"{title or ''} {authors or ''} {description or ''}".strip()
+                    texts.append(text)
+                    book_ids.append(isbn13)
+                
+                # Generate embeddings in batch
+                embeddings = await self.embedding_service.get_embeddings_batch(texts)
+                
+                # Store embeddings in database
+                successful_updates = 0
+                for i, embedding in enumerate(embeddings):
+                    if embedding:
+                        try:
+                            cur.execute("""
+                                UPDATE books 
+                                SET embedding = %s, updated_at = %s
+                                WHERE isbn13 = %s
+                            """, (str(embedding), datetime.now(), book_ids[i]))
+                            successful_updates += 1
+                        except Exception as e:
+                            logger.error(f"Failed to update embedding for book {book_ids[i]}: {e}")
+                
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "processed": len(books),
+                    "successful_updates": successful_updates,
+                    "failed_updates": len(books) - successful_updates
+                }
+                
+        except Exception as e:
+            logger.error(f"❌ Error generating embeddings: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+
+# Global instance
+advanced_search_service = AdvancedSearchService()
+
+def get_advanced_search_service() -> AdvancedSearchService:
+    """Dependency injection for AdvancedSearchService."""
+    return advanced_search_service

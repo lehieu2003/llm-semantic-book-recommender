@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>📚 Chi tiết sách - Smart Book Recommender</title>
+
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/book_detail.css') }}"
+    />
+  </head>
+  <body>
+    <!-- Header -->
+    <header class="header">
+      <div class="header-container">
+        <a href="/" class="logo">📚 Smart Book Recommender</a>
+        <nav class="nav-links">
+          <a href="/" class="nav-btn">🏠 Trang chủ</a>
+          <a href="/chat" class="nav-btn">💬 Chat AI</a>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-container">
+      <!-- Breadcrumb -->
+      <nav class="breadcrumb">
+        <a href="/">Trang chủ</a>
+        <span>›</span>
+        <span>Chi tiết sách</span>
+      </nav>
+
+      <!-- Loading State -->
+      <div class="loading" id="loading">
+        <div class="spinner"></div>
+        <p>Đang tải thông tin sách...</p>
+      </div>
+
+      <!-- Error State -->
+      <div class="error" id="error">
+        <div class="error-icon">📚❌</div>
+        <div class="error-message">Không thể tải thông tin sách</div>
+        <p>Sách không tồn tại hoặc đã xảy ra lỗi.</p>
+        <a href="/" class="btn btn-primary" style="margin-top: 1rem"
+          >Quay về trang chủ</a
+        >
+      </div>
+
+      <!-- Book Detail -->
+      <div class="book-detail" id="bookDetail">
+        <div class="book-hero">
+          <div class="book-cover">
+            <img
+              id="bookCover"
+              src=""
+              alt="Book Cover"
+              onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+            />
+            <div class="fallback" style="display: none">📚</div>
+          </div>
+          <div class="book-info">
+            <h1 class="book-title" id="bookTitle"></h1>
+            <h2 class="book-subtitle" id="bookSubtitle"></h2>
+            <div class="book-authors" id="bookAuthors"></div>
+
+            <div class="book-meta" id="bookMeta">
+              <!-- Meta information will be populated here -->
+            </div>
+
+            <div class="action-buttons">
+              <button class="btn btn-primary" onclick="startChat()">
+                💬 Hỏi về cuốn sách này
+              </button>
+              <button
+                id="favoriteBtn"
+                class="btn btn-outline"
+                onclick="toggleFavorite()"
+              >
+                <span id="favoriteIcon">❤️</span>
+                <span id="favoriteText">Yêu thích</span>
+              </button>
+              <button
+                id="bookshelfBtn"
+                class="btn btn-outline"
+                onclick="toggleBookshelf()"
+              >
+                <span id="bookshelfIcon">📚</span>
+                <span id="bookshelfText">Thêm vào tủ sách</span>
+              </button>
+              <button class="btn btn-outline" onclick="shareBook()">
+                📤 Chia sẻ
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="book-sections">
+          <!-- Description Section -->
+          <div class="section">
+            <h3 class="section-title">📖 Mô tả sách</h3>
+            <div class="description-container">
+              <div class="description" id="bookDescription"></div>
+              <button
+                class="show-more-btn"
+                id="showMoreBtn"
+                onclick="toggleDescription()"
+                style="display: none"
+              >
+                Hiển thị thêm
+              </button>
+            </div>
+          </div>
+
+          <!-- Categories Section -->
+          <div class="section">
+            <h3 class="section-title">🏷️ Thể loại</h3>
+            <div class="categories" id="bookCategories"></div>
+          </div>
+
+          <!-- Emotion Analysis Section -->
+          <div class="section" id="emotionSection">
+            <h3 class="section-title">🎭 Phân tích cảm xúc</h3>
+            <div class="emotions-grid" id="emotionsGrid"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      // Pass ISBN13 from template to JavaScript
+      window.bookISBN13 = '{{ isbn13 }}';
+    </script>
+    <script src="{{ url_for('static', filename='js/book_detail.js') }}"></script>
+  </body>
+</html>

@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>🔧 Admin Dashboard - Smart Book Recommender</title>
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/admin.css') }}"
+    />
+  </head>
+  <body>
+    <div class="admin-container">
+      <nav class="sidebar">
+        <h1>🔧 Admin Panel</h1>
+        <ul class="nav-menu">
+          <li class="nav-item">
+            <a
+              href="#dashboard"
+              class="nav-link active"
+              onclick="showSection('dashboard')"
+            >
+              📊 Dashboard
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="#users" class="nav-link" onclick="showSection('users')">
+              👥 User Management
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="#books" class="nav-link" onclick="showSection('books')">
+              📚 Book Management
+            </a>
+          </li>
+          <li class="nav-item">
+            <a
+              href="#bookshelves"
+              class="nav-link"
+              onclick="showSection('bookshelves')"
+            >
+              📖 Bookshelf Management
+            </a>
+          </li>
+          <li class="nav-item">
+            <a
+              href="#favorites"
+              class="nav-link"
+              onclick="showSection('favorites')"
+            >
+              ⭐ Favorites Management
+            </a>
+          </li>
+          <li class="nav-item">
+            <a href="#" class="nav-link" onclick="logout()"> 🚪 Logout </a>
+          </li>
+        </ul>
+      </nav>
+
+      <main class="main-content">
+        <!-- Dashboard Section -->
+        <section id="dashboard-section">
+          <div class="page-header">
+            <h1 class="page-title">Dashboard</h1>
+          </div>
+
+          <div class="stats-grid" id="statsContainer">
+            <div class="loading">Loading statistics...</div>
+          </div>
+        </section>
+
+        <!-- Users Section -->
+        <section id="users-section" class="hidden">
+          <div class="page-header">
+            <h1 class="page-title">User Management</h1>
+            <button
+              class="action-btn btn-promote"
+              onclick="showCreateUserModal()"
+            >
+              ➕ Create New User
+            </button>
+          </div>
+
+          <div class="data-table">
+            <div class="table-header">
+              <h3 class="table-title">All Users</h3>
+              <div class="table-controls">
+                <input
+                  type="text"
+                  id="userSearchInput"
+                  placeholder="🔍 Search users by username, email, or name..."
+                  class="search-input"
+                  onkeyup="searchUsers()"
+                />
+              </div>
+            </div>
+            <div id="usersTableContainer">
+              <div class="loading">Loading users...</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Books Section -->
+        <section id="books-section" class="hidden">
+          <div class="page-header">
+            <h1 class="page-title">Book Management</h1>
+            <button class="action-btn btn-promote" onclick="showAddBookModal()">
+              ➕ Add New Book
+            </button>
+          </div>
+
+          <div class="data-table">
+            <div class="table-header">
+              <h3 class="table-title">All Books</h3>
+              <div class="table-controls">
+                <input
+                  type="text"
+                  id="bookSearchInput"
+                  placeholder="🔍 Search books by title, author, or ISBN..."
+                  class="search-input"
+                  onkeyup="searchBooks()"
+                />
+                <select
+                  id="booksPerPage"
+                  onchange="loadBooks(1)"
+                  class="per-page-select"
+                >
+                  <option value="10">10 per page</option>
+                  <option value="25" selected>25 per page</option>
+                  <option value="50">50 per page</option>
+                </select>
+              </div>
+            </div>
+            <div id="booksTableContainer">
+              <div class="loading">Loading books...</div>
+            </div>
+            <div
+              id="booksPagination"
+              style="padding: 20px; text-align: center"
+            ></div>
+          </div>
+        </section>
+
+        <!-- Bookshelves Section -->
+        <section id="bookshelves-section" class="hidden">
+          <div class="page-header">
+            <h1 class="page-title">Bookshelf Management</h1>
+          </div>
+
+          <div class="data-table">
+            <div class="table-header">
+              <h3 class="table-title">User Bookshelves</h3>
+              <div class="table-controls">
+                <input
+                  type="text"
+                  id="bookshelfSearchInput"
+                  placeholder="🔍 Search by book title, author, or user..."
+                  class="search-input"
+                  onkeyup="searchBookshelves()"
+                />
+                <input
+                  type="text"
+                  id="bookshelfUserFilter"
+                  placeholder="👤 Filter by username..."
+                  class="search-input"
+                  onkeyup="searchBookshelves()"
+                />
+                <select
+                  id="bookshelvesPerPage"
+                  onchange="loadBookshelves(1)"
+                  class="per-page-select"
+                >
+                  <option value="10">10 per page</option>
+                  <option value="25" selected>25 per page</option>
+                  <option value="50">50 per page</option>
+                </select>
+              </div>
+            </div>
+            <div id="bookshelvesTableContainer">
+              <div class="loading">Loading bookshelves...</div>
+            </div>
+            <div
+              id="bookshelvesPagination"
+              style="padding: 20px; text-align: center"
+            ></div>
+          </div>
+        </section>
+
+        <!-- Favorites Section -->
+        <section id="favorites-section" class="hidden">
+          <div class="page-header">
+            <h1 class="page-title">Favorites Management</h1>
+          </div>
+
+          <div class="data-table">
+            <div class="table-header">
+              <h3 class="table-title">User Favorites</h3>
+              <div class="table-controls">
+                <input
+                  type="text"
+                  id="favoritesSearchInput"
+                  placeholder="🔍 Search by book title, author, or user..."
+                  class="search-input"
+                  onkeyup="searchFavorites()"
+                />
+                <input
+                  type="text"
+                  id="favoritesUserFilter"
+                  placeholder="👤 Filter by username..."
+                  class="search-input"
+                  onkeyup="searchFavorites()"
+                />
+                <select
+                  id="favoritesPerPage"
+                  onchange="loadFavorites(1)"
+                  class="per-page-select"
+                >
+                  <option value="10">10 per page</option>
+                  <option value="25" selected>25 per page</option>
+                  <option value="50">50 per page</option>
+                </select>
+              </div>
+            </div>
+            <div id="favoritesTableContainer">
+              <div class="loading">Loading favorites...</div>
+            </div>
+            <div
+              id="favoritesPagination"
+              style="padding: 20px; text-align: center"
+            ></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Edit Bookshelf Modal -->
+    <div id="editBookshelfModal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Edit Bookshelf Item</h3>
+          <span class="close" onclick="closeEditBookshelfModal()">&times;</span>
+        </div>
+        <form id="editBookshelfForm">
+          <div class="form-group">
+            <label for="editBookshelfStatus">Status:</label>
+            <select id="editBookshelfStatus" required>
+              <option value="want_to_read">Want to Read</option>
+              <option value="currently_reading">Currently Reading</option>
+              <option value="read">Read</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="editBookshelfProgress">Progress (%):</label>
+            <input
+              type="number"
+              id="editBookshelfProgress"
+              min="0"
+              max="100"
+              placeholder="Reading progress percentage"
+            />
+          </div>
+          <div class="form-group">
+            <label for="editBookshelfRating">Personal Rating:</label>
+            <input
+              type="number"
+              id="editBookshelfRating"
+              min="1"
+              max="5"
+              step="0.1"
+              placeholder="Rate from 1-5"
+            />
+          </div>
+          <div class="form-group">
+            <label for="editBookshelfNotes">Notes:</label>
+            <textarea
+              id="editBookshelfNotes"
+              rows="3"
+              placeholder="Personal notes about this book"
+            ></textarea>
+          </div>
+          <div class="form-actions">
+            <button type="button" onclick="closeEditBookshelfModal()">
+              Cancel
+            </button>
+            <button type="submit">Update Item</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Edit Favorite Modal -->
+    <div id="editFavoriteModal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Edit Favorite Item</h3>
+          <span class="close" onclick="closeEditFavoriteModal()">&times;</span>
+        </div>
+        <form id="editFavoriteForm">
+          <div class="form-group">
+            <label for="editFavoriteReason">Favorite Reason:</label>
+            <textarea
+              id="editFavoriteReason"
+              rows="2"
+              placeholder="Why is this book a favorite?"
+            ></textarea>
+          </div>
+          <div class="form-group">
+            <label for="editFavoriteTags">Tags (comma-separated):</label>
+            <input
+              type="text"
+              id="editFavoriteTags"
+              placeholder="e.g., romance, fantasy, action"
+            />
+          </div>
+          <div class="form-group">
+            <label for="editFavoriteNotes">Notes:</label>
+            <textarea
+              id="editFavoriteNotes"
+              rows="3"
+              placeholder="Additional notes about this favorite book"
+            ></textarea>
+          </div>
+          <div class="form-actions">
+            <button type="button" onclick="closeEditFavoriteModal()">
+              Cancel
+            </button>
+            <button type="submit">Update Favorite</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Create User Modal -->
+    <div id="createUserModal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Create New User</h3>
+          <span class="close" onclick="closeCreateUserModal()">&times;</span>
+        </div>
+        <form id="createUserForm">
+          <div class="form-group">
+            <label>Username:</label>
+            <input type="text" id="createUsername" required />
+          </div>
+          <div class="form-group">
+            <label>Email:</label>
+            <input type="email" id="createEmail" required />
+          </div>
+          <div class="form-group">
+            <label>Full Name:</label>
+            <input type="text" id="createFullName" />
+          </div>
+          <div class="form-group">
+            <label>Password:</label>
+            <input type="password" id="createPassword" required />
+          </div>
+          <div class="form-group">
+            <label>Role:</label>
+            <select id="createRole" required>
+              <option value="user">User</option>
+              <option value="admin">Admin</option>
+            </select>
+          </div>
+          <div class="form-actions">
+            <button type="button" onclick="closeCreateUserModal()">
+              Cancel
+            </button>
+            <button type="submit">Create User</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Edit User Modal -->
+    <div id="editUserModal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Edit User</h3>
+          <span class="close" onclick="closeEditUserModal()">&times;</span>
+        </div>
+        <form id="editUserForm">
+          <input type="hidden" id="editUserId" />
+          <div class="form-group">
+            <label>Username:</label>
+            <input type="text" id="editUsername" required />
+          </div>
+          <div class="form-group">
+            <label>Email:</label>
+            <input type="email" id="editEmail" required />
+          </div>
+          <div class="form-group">
+            <label>Full Name:</label>
+            <input type="text" id="editFullName" />
+          </div>
+          <div class="form-group">
+            <label>Role:</label>
+            <select id="editRole" required>
+              <option value="user">User</option>
+              <option value="admin">Admin</option>
+            </select>
+          </div>
+          <div class="form-actions">
+            <button type="button" onclick="closeEditUserModal()">Cancel</button>
+            <button type="submit">Update User</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- User Detail Modal -->
+    <div id="userDetailModal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>User Details</h3>
+          <span class="close" onclick="closeUserDetailModal()">&times;</span>
+        </div>
+        <div id="userDetailContent" style="padding: 20px">
+          <!-- User details will be loaded here -->
+        </div>
+        <div class="form-actions">
+          <button type="button" onclick="closeUserDetailModal()">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Confirmation Dialog -->
+    <div id="confirmDialog" class="confirm-dialog hidden">
+      <div class="confirm-content">
+        <h3 id="confirmTitle">Confirm Action</h3>
+        <p id="confirmMessage">Are you sure you want to perform this action?</p>
+        <div class="confirm-actions">
+          <button
+            class="confirm-btn confirm-btn-cancel"
+            onclick="closeConfirmDialog()"
+          >
+            Cancel
+          </button>
+          <button
+            class="confirm-btn confirm-btn-danger"
+            id="confirmButton"
+            onclick="confirmAction()"
+          >
+            Confirm
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Add Book Modal -->
+    <div id="addBookModal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Add New Book</h3>
+          <span class="close" onclick="closeAddBookModal()">&times;</span>
+        </div>
+        <form id="addBookForm">
+          <div class="form-group">
+            <label>ISBN-13:</label>
+            <input type="text" id="bookIsbn" required />
+          </div>
+          <div class="form-group">
+            <label>Title:</label>
+            <input type="text" id="bookTitle" required />
+          </div>
+          <div class="form-group">
+            <label>Authors:</label>
+            <input type="text" id="bookAuthors" required />
+          </div>
+          <div class="form-group">
+            <label>Description:</label>
+            <textarea id="bookDescription" rows="4"></textarea>
+          </div>
+          <div class="form-group">
+            <label>Thumbnail URL:</label>
+            <input type="url" id="bookThumbnail" />
+          </div>
+          <div class="form-actions">
+            <button type="button" onclick="closeAddBookModal()">Cancel</button>
+            <button type="submit">Add Book</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Edit Book Modal -->
+    <div id="editBookModal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Edit Book</h3>
+          <span class="close" onclick="closeEditBookModal()">&times;</span>
+        </div>
+        <form id="editBookForm">
+          <div class="form-group">
+            <label>ISBN-13:</label>
+            <input
+              type="text"
+              id="editBookIsbn"
+              readonly
+              style="background: #f8f9fa; cursor: not-allowed"
+            />
+          </div>
+          <div class="form-group">
+            <label>ISBN-10:</label>
+            <input type="text" id="editBookIsbn10" />
+          </div>
+          <div class="form-group">
+            <label>Title:</label>
+            <input type="text" id="editBookTitle" required />
+          </div>
+          <div class="form-group">
+            <label>Title and Subtitle:</label>
+            <input type="text" id="editBookTitleSubtitle" />
+          </div>
+          <div class="form-group">
+            <label>Authors:</label>
+            <input type="text" id="editBookAuthors" required />
+          </div>
+          <div class="form-group">
+            <label>Categories:</label>
+            <input type="text" id="editBookCategories" />
+          </div>
+          <div class="form-group">
+            <label>Simple Categories:</label>
+            <input type="text" id="editBookSimpleCategories" />
+          </div>
+          <div class="form-group">
+            <label>Description:</label>
+            <textarea id="editBookDescription" rows="4"></textarea>
+          </div>
+          <div class="form-group">
+            <label>Tagged Description:</label>
+            <textarea id="editBookTaggedDescription" rows="3"></textarea>
+          </div>
+          <div class="form-group">
+            <label>Thumbnail URL:</label>
+            <input type="url" id="editBookThumbnail" />
+          </div>
+          <div class="form-group">
+            <label>Published Year:</label>
+            <input
+              type="number"
+              id="editBookPublishedYear"
+              min="1000"
+              max="2100"
+            />
+          </div>
+          <div class="form-group">
+            <label>Average Rating:</label>
+            <input
+              type="number"
+              id="editBookAverageRating"
+              min="0"
+              max="5"
+              step="0.1"
+            />
+          </div>
+          <div class="form-group">
+            <label>Number of Pages:</label>
+            <input type="number" id="editBookNumPages" min="1" />
+          </div>
+          <div class="form-group">
+            <label>Ratings Count:</label>
+            <input type="number" id="editBookRatingsCount" min="0" />
+          </div>
+          <div class="form-actions">
+            <button type="button" onclick="closeEditBookModal()">Cancel</button>
+            <button type="submit">Update Book</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Book Detail Modal -->
+    <div id="bookDetailModal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Book Details</h3>
+          <span class="close" onclick="closeBookDetailModal()">&times;</span>
+        </div>
+        <div id="bookDetailContent" style="padding: 20px">
+          <!-- Book details will be loaded here -->
+        </div>
+        <div class="form-actions">
+          <button type="button" onclick="closeBookDetailModal()">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
+  </body>
+</html>
