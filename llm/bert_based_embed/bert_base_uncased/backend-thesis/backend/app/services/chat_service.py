@@ -584,7 +584,7 @@ Rules:
 
 "Dựa trên yêu cầu của bạn, tôi có thể đề xuất những cuốn sách sau:\n\n"
 + (list each book with: ISBN, Title, Author, Short Description, Similarity Score)
-+ Present the list in a clean, readable format in Vietnamese
++ Present the list in a clean, readable format in English
 """ 
                 payloadMessages = [
                     {"role": "system", "content": system_prompt},
