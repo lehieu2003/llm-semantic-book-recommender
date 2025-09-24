@@ -5,6 +5,7 @@ This service provides advanced search capabilities including semantic search,
 keyword search, and hybrid search combining both approaches.
 """
 
+import time
 import psycopg
 import numpy as np
 from typing import List, Dict, Optional, Tuple, Any
@@ -472,7 +473,68 @@ class AdvancedSearchService:
             return []
         finally:
             conn.close()
+    async def semantic_search_v3(
+    self,
+    query: str,
+    limit: int = 10,
+    threshold: float = 0.5,
+    category_filter: Optional[str] = None
+) -> List[Dict[str, Any]]:
+        conn = self.get_db_conn()
+        if not conn:
+            return []
 
+        try:
+            timeStart = time.time()
+            query_embedding = await self.embedding_service.get_embedding(query)
+            timeEnd = time.time()
+            print(f"Time taken to generate query embedding: {timeEnd - timeStart} seconds")
+            if not query_embedding:
+                logger.warning("❌ Failed to generate query embedding")
+                return []
+
+            # Convert list -> pgvector literal
+            query_vector = f"[{','.join(str(x) for x in query_embedding)}]"
+
+            with conn.cursor() as cur:
+                sql = """
+                    SELECT b.isbn13, b.title, b.authors, b.description, b.thumbnail,
+                        b.average_rating, b.ratings_count, b.published_year, b.categories,
+                        1 - (be.embedding <=> %s::vector) AS similarity_score
+                    FROM books b
+                    JOIN book_embeddings_v2 be ON b.isbn13 = be.isbn13
+                    ORDER BY be.embedding <=> %s::vector
+                    LIMIT %s
+                """
+                params = [query_vector, query_vector, limit]
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+
+                results = []
+                for row in rows:
+                    isbn13, title, authors, description, thumbnail, avg_rating, ratings_count, pub_year, categories, similarity = row
+                    if similarity >= threshold:
+                        results.append({
+                            "isbn13": isbn13,
+                            "title": title,
+                            "authors": authors,
+                            "description": description or "Không có mô tả",
+                            "thumbnail": thumbnail,
+                            "average_rating": float(avg_rating) if avg_rating else 0.0,
+                            "ratings_count": ratings_count or 0,
+                            "published_year": pub_year,
+                            "categories": categories,
+                            "similarity_score": float(similarity),
+                            "search_type": "semantic_pgvector"
+                        })
+
+                return results
+
+        except Exception as e:
+            logger.error(f"❌ Error in semantic_search_v2: {e}")
+            return []
+        finally:
+            conn.close()
 # Global instance
 advanced_search_service = AdvancedSearchService()
 
