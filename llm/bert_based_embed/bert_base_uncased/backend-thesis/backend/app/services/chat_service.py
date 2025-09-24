@@ -584,7 +584,7 @@ Rules:
 
 "Dựa trên yêu cầu của bạn, tôi có thể đề xuất những cuốn sách sau:\n\n"
 + (list each book with: ISBN, Title, Author, Short Description, Similarity Score)
-+ Present the list in a clean, readable format in Vietnamese
++ Present the list in a clean, readable format (keep the same language as the books data)
 """ 
                 payloadMessages = [
                     {"role": "system", "content": system_prompt},
@@ -605,7 +605,7 @@ Rules:
                     top_k = params_dict["top_k"]
                     search_type = params_dict["search_type"]
                     search_service = get_advanced_search_service()
-                    search_results = await search_service.semantic_search_v2(
+                    search_results = await search_service.semantic_search_v3(
                         query=search_query,
                         limit=top_k,
                         threshold=0.5
