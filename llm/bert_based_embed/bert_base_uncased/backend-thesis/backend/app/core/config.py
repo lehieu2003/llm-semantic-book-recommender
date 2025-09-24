@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     BASE_URL: str = "http://localhost:8000"
     
     # BERT model configuration
-    BERT_MODEL_NAME: str = "paraphrase-MiniLM-L6-v2"  # Better model for semantic search
+    BERT_MODEL_NAME: str = "bert-base-uncased"  # Better model for semantic search
     EMBEDDING_DIMENSION: int = 384  # Dimension for paraphrase-MiniLM-L6-v2
     
     # Search settings

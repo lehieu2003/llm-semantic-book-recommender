@@ -1,15 +1,17 @@
+import json
 import os
 import psycopg
 import uuid
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 import logging
-
+from litellm import completion, _turn_on_debug
+import os
 from app.core.config import settings
 from app.services.advanced_search_service import get_advanced_search_service
 from app.services.embedding_service import get_embedding_service
-
 logger = logging.getLogger(__name__)
+# _turn_on_debug()
 
 class ChatService:
     """
@@ -188,7 +190,7 @@ class ChatService:
             with conn.cursor() as cur:
                 # Save message
                 # Convert role to message_type (user/bot)
-                message_type = 'user' if role == 'user' else 'bot'
+                message_type = role
                 
                 cur.execute(
                     """
@@ -227,6 +229,57 @@ class ChatService:
                 
         except Exception as e:
             print(f"❌ Error saving chat message: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+
+    async def get_bot_response(self,  session_id: str):
+        #  get session by session_id sort by created_at desc
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT message_type AS role, message_content AS content, created_at
+                    FROM chat_messages_bert_base
+                    WHERE session_id = %s
+                    ORDER BY created_at ASC
+                    """,
+                    (session_id,)
+                )
+                messages = cur.fetchall()
+                if not messages:
+                    return {"success": False, "error": "Message not found"}
+                
+               
+                # map to payloadMessages array
+                payloadMessages = []
+                for message in messages:
+                    payloadMessages.append({"role": message[0], "content": message[1]})
+                print(payloadMessages)
+                response = completion(
+                    model="gemini/gemini-2.0-flash", 
+                    messages=payloadMessages)
+                    # ModelResponse(id='IXHTaPSSHOfRz7IPp6Lx-Qw', created=1758687521, model='gemini-2.0-flash', object='chat.completion', system_fingerprint=None, choices=[Choices(finish_reason='stop', index=0, message=Message(content='Chào bạn! Rất vui được trò chuyện với bạn. Bạn có khỏe không? Bạn muốn mình giúp gì hôm nay?\n', role='assistant', tool_calls=None, function_call=None, images=[], thinking_blocks=[], provider_specific_fields=None))], usage=Usage(completion_tokens=27, prompt_tokens=3, total_tokens=30, completion_tokens_details=None, prompt_tokens_details=PromptTokensDetailsWrapper(audio_tokens=None, cached_tokens=None, text_tokens=3, image_tokens=None)), vertex_ai_grounding_metadata=[], vertex_ai_url_context_metadata=[], vertex_ai_safety_results=[], vertex_ai_citation_metadata=[])
+                res_message = {
+                    "role": "assistant",
+                    "content": response.choices[0].message.content,
+                    "created_at": datetime.now()
+                }
+                print(res_message)
+                await self.save_chat_message(
+                    session_id=session_id,
+                    role="assistant",
+                    content=response.choices[0].message.content
+                )
+                # todo: insert response to database
+                return res_message
+
+        except Exception as e:
+            print(f"❌ Error getting bot response: {e}")
             return {"success": False, "error": str(e)}
         finally:
             conn.close()
@@ -379,11 +432,7 @@ class ChatService:
                 return {"success": False, "error": "Failed to save user message"}
             
             # Generate bot response
-            bot_response_data = await self._generate_bot_response(
-                user_message=user_message,
-                session_id=session_id,
-                use_rag=use_rag
-            )
+            bot_response_data = await self._generate_bot_response_v2(session_id)
             
             if not bot_response_data.get("success"):
                 return {"success": False, "error": "Failed to generate bot response"}
@@ -393,11 +442,11 @@ class ChatService:
                 session_id=session_id,
                 role="assistant",
                 content=bot_response_data["response"],
-                metadata={
-                    "context_books": bot_response_data.get("context_books", []),
-                    "search_query": bot_response_data.get("search_query"),
-                    "rag_used": use_rag
-                }
+                # metadata={
+                #     "context_books": bot_response_data.get("context_books", []),
+                #     "search_query": bot_response_data.get("search_query"),
+                #     "rag_used": use_rag
+                # }
             )
             
             if not bot_msg_result.get("success"):
@@ -441,8 +490,8 @@ class ChatService:
             
             if use_rag:
                 # Extract search intent from user message
-                search_query = await self._extract_book_search_intent(user_message)
-                
+                search_query = user_message
+                print(search_query)
                 if search_query:
                     # Get relevant books using advanced search
                     search_service = get_advanced_search_service()
@@ -457,13 +506,13 @@ class ChatService:
             
             # Get recent conversation context
             recent_context = await self._get_recent_conversation_context(session_id)
-            
             # Generate response based on context
             response = await self._generate_contextual_response(
                 user_message=user_message,
                 context_books=context_books,
                 conversation_context=recent_context
             )
+            
             
             return {
                 "success": True,
@@ -479,7 +528,119 @@ class ChatService:
                 "error": str(e),
                 "response": "Xin lỗi, tôi gặp sự cố khi xử lý tin nhắn của bạn. Vui lòng thử lại sau."
             }
-    
+    async def _generate_bot_response_v2(self, session_id: str) -> Dict[str, Any]:
+        # get session history by session_id sort by created_at asc
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT message_type AS role, message_content AS content, created_at
+                    FROM chat_messages_bert_base
+                    WHERE session_id = %s
+                    ORDER BY created_at ASC
+                    """,
+                    (session_id,)
+                )
+                messages = cur.fetchall()
+                if not messages:
+                    return {"success": False, "error": "Message not found"}
+             
+                tools = [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "semantic_search_books",
+                            "description": "Search books using semantic search",
+                            "parameters": {
+                                "type": "object",
+                                "properties": {
+                                    "query": {"type": "string", "description": "The search query. If user asks for books similar to a title, convert it to descriptive tags/genres instead of copying their sentence."},
+                                    "top_k": {"type": "integer", "description": "The number of results to return"},
+                                    "search_type": {"type": "string", "description": "The search type: semantic or exact"}
+                                },
+                                "required": ["query", "top_k", "search_type"]
+                            }
+                        }
+                    }
+                ]
+                system_prompt = system_prompt = """
+You are a helpful assistant specialized in recommending books. 
+
+Rules:
+- If the user asks for book recommendations, similar books, or related books, you MUST call the tool `semantic_search_books`.
+- When generating the `query` parameter for the tool, you MUST:
+  * Not copy the user’s question literally.
+  * Extract the main genres, themes, styles, or keywords from the user’s request.
+  * Convert them into short English tags separated by commas.
+  * Example: 
+      User: "Sách giống Harry Potter"
+      Query: "fantasy, magic, wizard school, adventure"
+- After calling the tool, you MUST always answer the user’s request based on the tool results (even if not perfect).
+- The final answer format must be:
+
+"Dựa trên yêu cầu của bạn, tôi có thể đề xuất những cuốn sách sau:\n\n"
++ (list each book with: ISBN, Title, Author, Short Description, Similarity Score)
++ Present the list in a clean, readable format in Vietnamese
+""" 
+                payloadMessages = [
+                    {"role": "system", "content": system_prompt},
+                ]
+                for message in messages:
+                    payloadMessages.append({"role": message[0], "content": message[1]})
+                response = completion(
+                    model="gemini/gemini-2.0-flash",
+                    messages=payloadMessages,
+                    tools=tools,
+                    tool_choice="auto"
+
+                )
+                if(response.choices[0].message.tool_calls):
+                    raw_params = response.choices[0].message.tool_calls[0].function.arguments
+                    params_dict = json.loads(raw_params)
+                    search_query = params_dict["query"]
+                    top_k = params_dict["top_k"]
+                    search_type = params_dict["search_type"]
+                    search_service = get_advanced_search_service()
+                    search_results = await search_service.semantic_search_v2(
+                        query=search_query,
+                        limit=top_k,
+                        threshold=0.5
+                    )
+                    # append tool call from before response
+                    payloadMessages.append({
+                        "role": "assistant",
+                        "tool_calls": response.choices[0].message.tool_calls
+                    })
+                    payloadMessages.append({"role": "tool", "tool_call_id": response.choices[0].message.tool_calls[0].id, "content": json.dumps(search_results)})
+                    print(payloadMessages)
+                    response = completion(
+                        model="gemini/gemini-2.0-flash",
+                        messages=payloadMessages,
+                        tools=tools,
+                        tool_choice="auto"
+                    )
+                    return {
+                        "success": True,
+                        "response": response.choices[0].message.content,
+                        "context_books": search_results,
+                        "search_query": search_query
+                    }
+                return {
+                    "success": True,
+                    "response": response.choices[0].message.content,
+                    "context_books": [],
+                    "search_query": None
+                }
+        except Exception as e:
+            logger.error(f"❌ Error getting session history: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+        
     async def _extract_book_search_intent(self, message: str) -> Optional[str]:
         """
         Extract book search intent from user message.

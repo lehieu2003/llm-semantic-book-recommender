@@ -145,11 +145,17 @@ async def save_chat_message(
         content=message_data.content,
         metadata=message_data.metadata
     )
-    
+    result_bot = await chat_service.get_bot_response(
+        session_id=message_data.session_id
+    )
     if not result["success"]:
         raise HTTPException(status_code=500, detail=result["error"])
     
-    return result
+    return {
+        "success": True,
+        "message": result["message"],
+        "bot_message": result_bot["content"]
+    }
 
 @router.post("/messages/rag", response_model=Dict)
 async def chat_with_rag(
