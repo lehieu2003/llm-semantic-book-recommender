@@ -13,6 +13,14 @@ from datetime import datetime
 
 from app.core.config import settings
 from app.services.embedding_service import embedding_service
+import os
+from mistralai import Mistral
+
+api_key = os.environ["MISTRAL_API_KEY"]
+model = "mistral-embed"
+
+client = Mistral(api_key=api_key)
+
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +45,12 @@ class AdvancedSearchService:
         except Exception as e:
             logger.error(f"❌ Error connecting to DB: {e}")
             return None
+    def get_mistral_embedding(self, query: str) -> List[float]:
+        embeddings_batch_response = client.embeddings.create(
+            model=model,
+            inputs=[query],
+        )
+        return embeddings_batch_response.data[0].embedding
     
     async def semantic_search(
         self, 
@@ -472,6 +486,90 @@ class AdvancedSearchService:
             return []
         finally:
             conn.close()
+    async def semantic_search_v3(
+    self,
+    query: str,
+    limit: int = 10,
+    threshold: float = 0.5,
+    category_filter: Optional[str] = None
+) -> List[Dict[str, Any]]:
+        conn = self.get_db_conn()
+        if not conn:
+            return []
+
+        try:
+            # Tạo embedding cho query
+            query_embedding = self.get_mistral_embedding(query)
+            if not query_embedding:
+                logger.warning("❌ Failed to generate query embedding")
+                return []
+
+            # Convert list -> pgvector literal
+            query_vector = f"[{','.join(str(x) for x in query_embedding)}]"
+
+            with conn.cursor() as cur:
+                sql = """
+                    SELECT b.isbn13, b.title, b.authors, b.description, b.thumbnail,
+                        b.average_rating, b.ratings_count, b.published_year, b.categories,
+                        1 - (be.embedding <=> %s::vector) AS similarity_score
+                    FROM books b
+                    JOIN book_embeddings be ON b.isbn13 = be.book_isbn13
+                    WHERE be.chunk_sequence = 0
+                """
+
+                params: List[Any] = [query_vector]
+
+                # Nếu có lọc theo category
+                if category_filter:
+                    sql += " AND b.categories ILIKE %s"
+                    params.append(f"%{category_filter}%")
+
+                sql += """
+                    ORDER BY be.embedding <=> %s::vector
+                    LIMIT %s
+                """
+                params.extend([query_vector, limit])
+
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+
+                results = []
+                for row in rows:
+                    (
+                        isbn13,
+                        title,
+                        authors,
+                        description,
+                        thumbnail,
+                        avg_rating,
+                        ratings_count,
+                        pub_year,
+                        categories,
+                        similarity,
+                    ) = row
+
+                    if similarity >= threshold:
+                        results.append({
+                            "isbn13": isbn13,
+                            "title": title,
+                            "authors": authors,
+                            "description": description or "Không có mô tả",
+                            "thumbnail": thumbnail,
+                            "average_rating": float(avg_rating) if avg_rating else 0.0,
+                            "ratings_count": ratings_count or 0,
+                            "published_year": pub_year,
+                            "categories": categories,
+                            "similarity_score": float(similarity),
+                            "search_type": "semantic_pgvector"
+                        })
+
+                return results
+
+        except Exception as e:
+            logger.error(f"❌ Error in semantic_search_v3: {e}")
+            return []
+        finally:
+            conn.close()
 
 # Global instance
 advanced_search_service = AdvancedSearchService()
@@ -486,7 +584,7 @@ if __name__ == "__main__":
     async def main():
         service = get_advanced_search_service()
         query = "classic detective fiction, murder mystery, whodunit, country house, hidden body, house guests, police investigation, play adaptation"
-        results = await service.semantic_search_v2(query=query, limit=5, threshold=0.6)
+        results = await service.semantic_search_v3(query=query, limit=5, threshold=0.6)
         for r in results:
             print(f"{r['similarity_score']:.3f} | {r['title']} ({r['authors']})")
             print(f"    ISBN: {r['isbn13']}")
