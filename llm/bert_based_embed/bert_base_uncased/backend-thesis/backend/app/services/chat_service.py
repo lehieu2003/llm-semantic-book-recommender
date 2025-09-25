@@ -432,7 +432,7 @@ class ChatService:
                 return {"success": False, "error": "Failed to save user message"}
             
             # Generate bot response
-            bot_response_data = await self._generate_bot_response_v2(session_id)
+            bot_response_data = await self._generate_bot_response(session_id)
             
             if not bot_response_data.get("success"):
                 return {"success": False, "error": "Failed to generate bot response"}
@@ -466,69 +466,8 @@ class ChatService:
         except Exception as e:
             logger.error(f"❌ Error processing chat message with RAG: {e}")
             return {"success": False, "error": str(e)}
-    
-    async def _generate_bot_response(
-        self, 
-        user_message: str, 
-        session_id: str,
-        use_rag: bool = True
-    ) -> Dict[str, Any]:
-        """
-        Generate bot response using RAG if enabled.
         
-        Args:
-            user_message: User's message
-            session_id: Chat session ID for context
-            use_rag: Whether to use RAG
-            
-        Returns:
-            Dict with response and context information
-        """
-        try:
-            context_books = []
-            search_query = None
-            
-            if use_rag:
-                # Extract search intent from user message
-                search_query = user_message
-                print(search_query)
-                if search_query:
-                    # Get relevant books using advanced search
-                    search_service = get_advanced_search_service()
-                    search_results = await search_service.hybrid_search(
-                        query=search_query,
-                        limit=5,
-                        semantic_weight=0.7,
-                        keyword_weight=0.3
-                    )
-                    
-                    context_books = search_results[:3]  # Use top 3 most relevant books
-            
-            # Get recent conversation context
-            recent_context = await self._get_recent_conversation_context(session_id)
-            # Generate response based on context
-            response = await self._generate_contextual_response(
-                user_message=user_message,
-                context_books=context_books,
-                conversation_context=recent_context
-            )
-            
-            
-            return {
-                "success": True,
-                "response": response,
-                "context_books": context_books,
-                "search_query": search_query
-            }
-            
-        except Exception as e:
-            logger.error(f"❌ Error generating bot response: {e}")
-            return {
-                "success": False,
-                "error": str(e),
-                "response": "Xin lỗi, tôi gặp sự cố khi xử lý tin nhắn của bạn. Vui lòng thử lại sau."
-            }
-    async def _generate_bot_response_v2(self, session_id: str) -> Dict[str, Any]:
+    async def _generate_bot_response(self, session_id: str) -> Dict[str, Any]:
         # get session history by session_id sort by created_at asc
         conn = self.get_db_conn()
         if not conn:
@@ -641,37 +580,6 @@ Rules:
         finally:
             conn.close()
         
-    async def _extract_book_search_intent(self, message: str) -> Optional[str]:
-        """
-        Extract book search intent from user message.
-        
-        Args:
-            message: User's message
-            
-        Returns:
-            Search query if book-related intent detected, None otherwise
-        """
-        # Simple keyword-based intent detection
-        # In a real implementation, you might use NLP models
-        
-        book_keywords = [
-            "book", "sách", "novel", "tiểu thuyết", "author", "tác giả",
-            "recommend", "đề xuất", "suggest", "gợi ý", "read", "đọc",
-            "fiction", "non-fiction", "genre", "thể loại", "story", "câu chuyện"
-        ]
-        
-        message_lower = message.lower()
-        
-        # Check if message contains book-related keywords
-        has_book_intent = any(keyword in message_lower for keyword in book_keywords)
-        
-        if has_book_intent:
-            # Return the original message as search query
-            # You could enhance this with more sophisticated query extraction
-            return message
-        
-        return None
-    
     async def _get_recent_conversation_context(self, session_id: str) -> List[Dict[str, Any]]:
         """
         Get recent conversation context for better response generation.

@@ -6,3 +6,4 @@ cleaned_dataset
 data_process
 __pycache__
 .csv
+.vscode

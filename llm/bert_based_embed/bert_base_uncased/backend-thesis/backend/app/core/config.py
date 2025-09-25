@@ -38,8 +38,8 @@ class Settings(BaseSettings):
     BASE_URL: str = "http://localhost:8000"
     
     # BERT model configuration
-    BERT_MODEL_NAME: str = "intfloat/multilingual-e5-large"  # Better model for semantic search
-    EMBEDDING_DIMENSION: int = 1024  # Dimension for paraphrase-MiniLM-L6-v2
+    BERT_MODEL_NAME: str = "intfloat/multilingual-e5-large" 
+    EMBEDDING_DIMENSION: int = 1024  
     
     # Search settings
     SEMANTIC_SEARCH_THRESHOLD: float = 0.5
