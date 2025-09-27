@@ -473,7 +473,8 @@ class AdvancedSearchService:
             return []
         finally:
             conn.close()
-    async def semantic_search_v3(
+            
+    async def semantic_search_v2(
     self,
     query: str,
     limit: int = 10,

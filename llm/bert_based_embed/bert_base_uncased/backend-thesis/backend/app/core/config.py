@@ -1,5 +1,13 @@
 from pydantic_settings import BaseSettings
 from typing import List, Optional
+import dotenv
+import os
+
+dotenv.load_dotenv()
+
+API_KEY = os.getenv("API_KEY")
+SEARCH_ENGINE_ID = os.getenv("SEARCH_ENGINE_ID")
+
 
 class Settings(BaseSettings):
     """
@@ -39,12 +47,18 @@ class Settings(BaseSettings):
     
     # BERT model configuration
     BERT_MODEL_NAME: str = "intfloat/multilingual-e5-large" 
+    # BERT_MODEL_NAME: str = "BAAI/bge-m3"
+    # BERT_MODEL_NAME: str = "bert-base-uncased"
     EMBEDDING_DIMENSION: int = 1024  
     
     # Search settings
     SEMANTIC_SEARCH_THRESHOLD: float = 0.5
     MAX_SEARCH_RESULTS: int = 50
     DEFAULT_SEARCH_LIMIT: int = 10
+    
+    # Google search API settings
+    GOOGLE_API_KEY: Optional[str] = API_KEY
+    GOOGLE_CSE_ID: Optional[str] = SEARCH_ENGINE_ID
     
     # Embedding cache settings
     EMBEDDING_CACHE_SIZE: int = 1000

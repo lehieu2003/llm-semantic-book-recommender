@@ -1,16 +1,19 @@
 import json
-import os
 import psycopg
-import uuid
+import httpx
+import re
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 import logging
 from litellm import completion, _turn_on_debug
-import os
 from app.core.config import settings
 from app.services.advanced_search_service import get_advanced_search_service
 from app.services.embedding_service import get_embedding_service
+from difflib import SequenceMatcher
+
+
 logger = logging.getLogger(__name__)
+
 # _turn_on_debug()
 
 class ChatService:
@@ -182,15 +185,23 @@ class ChatService:
     
     async def save_chat_message(self, session_id: str, role: str, content: str, metadata: Optional[Dict[str, Any]] = None):
         """Save a chat message."""
+        print(f"💾 DEBUG - save_chat_message called")
+        print(f"💾 DEBUG - session_id: {session_id}, role: {role}")
+        print(f"💾 DEBUG - content type: {type(content)}, content: {repr(content)}")
+        print(f"💾 DEBUG - content is None: {content is None}")
+        print(f"💾 DEBUG - content length: {len(content) if content else 'None/0'}")
+        
         conn = self.get_db_conn()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
-        
+
         try:
             with conn.cursor() as cur:
                 # Save message
                 # Convert role to message_type (user/bot)
                 message_type = role
+                
+                print(f"💾 DEBUG - About to execute INSERT with message_type: {message_type}, content: {repr(content)}")
                 
                 cur.execute(
                     """
@@ -198,7 +209,7 @@ class ChatService:
                     VALUES (%s, %s, %s, %s)
                     RETURNING message_id, created_at
                     """,
-                    (session_id, message_type, content, metadata)
+                    (session_id, message_type, content, json.dumps(metadata) if metadata else None)
                 )
                 
                 message = cur.fetchone()
@@ -263,7 +274,6 @@ class ChatService:
                 response = completion(
                     model="gemini/gemini-2.0-flash", 
                     messages=payloadMessages)
-                    # ModelResponse(id='IXHTaPSSHOfRz7IPp6Lx-Qw', created=1758687521, model='gemini-2.0-flash', object='chat.completion', system_fingerprint=None, choices=[Choices(finish_reason='stop', index=0, message=Message(content='Chào bạn! Rất vui được trò chuyện với bạn. Bạn có khỏe không? Bạn muốn mình giúp gì hôm nay?\n', role='assistant', tool_calls=None, function_call=None, images=[], thinking_blocks=[], provider_specific_fields=None))], usage=Usage(completion_tokens=27, prompt_tokens=3, total_tokens=30, completion_tokens_details=None, prompt_tokens_details=PromptTokensDetailsWrapper(audio_tokens=None, cached_tokens=None, text_tokens=3, image_tokens=None)), vertex_ai_grounding_metadata=[], vertex_ai_url_context_metadata=[], vertex_ai_safety_results=[], vertex_ai_citation_metadata=[])
                 res_message = {
                     "role": "assistant",
                     "content": response.choices[0].message.content,
@@ -399,8 +409,259 @@ class ChatService:
             return {"success": False, "error": str(e)}
         finally:
             conn.close()
+            
+    # Similar Query Detection Functions
+    def _normalize_query(self, query: str) -> str:
+        """Normalize query for comparison"""
+        import re
+        # Remove punctuation, extra spaces, lowercase
+        normalized = re.sub(r'[^\w\s]', '', query.lower().strip())
+        normalized = re.sub(r'\s+', ' ', normalized)
+        return normalized
 
-    # RAG (Retrieval-Augmented Generation) Functions
+    # Use SequenceMatcher to calculate similarity
+    def _calculate_similarity(self, query1: str, query2: str) -> float:
+        """Calculate similarity between two queries"""
+        norm_q1 = self._normalize_query(query1)
+        norm_q2 = self._normalize_query(query2)
+        return SequenceMatcher(None, norm_q1, norm_q2).ratio()
+
+    # Check for similar queries in recent history
+    async def _check_similar_queries(self, session_id: str, user_message: str, 
+                                similarity_threshold: float = 0.85, 
+                                window_minutes: int = 10) -> Optional[Dict]:
+        """Check for similar queries using fuzzy matching"""
+        conn = self.get_db_conn()
+        if not conn:
+            return None
+        
+        try:
+            with conn.cursor() as cur:
+                # Get recent user messages
+                cur.execute("""
+                    SELECT 
+                        m1.message_content,
+                        m2.message_content as bot_response,
+                        m2.intent_data,
+                        m1.created_at
+                    FROM chat_messages_bert_base m1
+                    LEFT JOIN chat_messages_bert_base m2 ON m1.session_id = m2.session_id 
+                        AND m2.created_at > m1.created_at 
+                        AND m2.message_type = 'assistant'
+                        AND m2.created_at = (
+                            SELECT MIN(created_at) 
+                            FROM chat_messages_bert_base 
+                            WHERE session_id = m1.session_id 
+                            AND message_type = 'assistant' 
+                            AND created_at > m1.created_at
+                        )
+                    WHERE m1.session_id = %s 
+                        AND m1.message_type = 'user'
+                        AND m1.created_at >= NOW() - INTERVAL '%s minutes'
+                    ORDER BY m1.created_at DESC
+                    LIMIT 10
+                """, (session_id, window_minutes))
+                
+                results = cur.fetchall()
+                
+                # Check similarity with each previous query
+                for result in results:
+                    previous_query = result[0]
+                    similarity = self._calculate_similarity(user_message, previous_query)
+                    
+                    if similarity >= similarity_threshold:
+                        return {
+                            "duplicate_found": True,
+                            "similarity_score": similarity,
+                            "original_query": result[0],
+                            "cached_response": result[1],
+                            "cached_metadata": result[2],
+                            "original_timestamp": result[3]
+                        }
+                
+                return None
+                
+        except Exception as e:
+            logger.error(f"Error checking similar queries: {e}")
+            return None
+        finally:
+            conn.close()
+
+    # Google Custom Search Methods
+    async def _google_search_books(self, search_query: str) -> Dict:
+        """Search for books using Google Custom Search API as fallback."""
+        try:
+            # Enhanced search query for books
+            book_search_query = f"books {search_query} site:amazon.com OR site:goodreads.com OR site:google.com/books"
+            
+            url = "https://www.googleapis.com/customsearch/v1"
+            params = {
+                "key": settings.GOOGLE_API_KEY,
+                "cx": settings.GOOGLE_CSE_ID,
+                "q": book_search_query,
+                "num": 8,
+                "safe": "active"
+            }
+            
+            async with httpx.AsyncClient() as client:
+                response = await client.get(url, params=params, timeout=10.0)
+                response.raise_for_status()
+                
+                data = response.json()
+                
+                if not data.get("items"):
+                    return {"success": False, "error": "No Google search results"}
+                
+                # Process and extract book info
+                books = []
+                for item in data["items"][:5]:
+                    book = self._extract_book_from_google_result(item)
+                    if book:
+                        books.append(book)
+                
+                return {
+                    "success": True,
+                    "books": books,
+                    "source": "google_custom_search",
+                    "total_results": len(books)
+                }
+                
+        except httpx.TimeoutException:
+            logger.error("Google Search API timeout")
+            return {"success": False, "error": "Search timeout"}
+        except Exception as e:
+            logger.error(f"Google Search error: {e}")
+            return {"success": False, "error": str(e)}
+
+    def _extract_book_from_google_result(self, item: Dict) -> Optional[Dict]:
+        """Extract book information from Google search result."""
+        try:
+            title = item.get("title", "")
+            link = item.get("link", "")
+            snippet = item.get("snippet", "")
+            
+            pagemap = item.get("pagemap", {})
+            
+            book_info = {
+                "title": self._clean_title(title),
+                "authors": self._extract_author(title, snippet),
+                "description": snippet[:200] + "..." if len(snippet) > 200 else snippet,
+                "source_url": link,
+                "similarity_score": 0.5,
+                "search_type": "google_search",
+                "source": "google_custom_search",
+                "isbn13": None,
+                "thumbnail": None,
+                "average_rating": None,
+                "categories": []
+            }
+            
+            # Try to extract thumbnail
+            if "cse_thumbnail" in pagemap:
+                book_info["thumbnail"] = pagemap["cse_thumbnail"][0].get("src")
+            
+            # Try to extract more metadata from metatags
+            if "metatags" in pagemap and pagemap["metatags"]:
+                metatags = pagemap["metatags"][0]
+                if "og:title" in metatags:
+                    book_info["title"] = self._clean_title(metatags["og:title"])
+                if "og:description" in metatags:
+                    book_info["description"] = metatags["og:description"]
+                if "og:image" in metatags:
+                    book_info["thumbnail"] = metatags["og:image"]
+            
+            return book_info if book_info["title"] else None
+            
+        except Exception as e:
+            logger.error(f"Error extracting book info: {e}")
+            return None
+
+    def _clean_title(self, title: str) -> str:
+        """Clean and normalize book title."""
+        if not title:
+            return ""
+            
+        # Remove common suffixes
+        title = title.replace(" - Amazon.com", "")
+        title = title.replace(" - Goodreads", "")
+        title = title.replace(" | Google Books", "")
+        title = re.sub(r" - Amazon\..*$", "", title)
+        title = re.sub(r" \| .*$", "", title)
+        
+        # Split by common separators and take first part
+        parts = title.split(" by ")
+        if len(parts) > 1:
+            return parts[0].strip()
+        
+        parts = title.split(" - ")
+        return parts[0].strip()
+
+    def _extract_author(self, title: str, snippet: str) -> str:
+        """Extract author name from title or snippet."""
+        # Try to find "by [Author Name]" pattern in title first
+        match = re.search(r" by ([^-|]+)", title)
+        if match:
+            author = match.group(1).strip()
+            # Clean up common suffixes
+            author = re.sub(r"\s*\(.*\)$", "", author)
+            return author
+        
+        # Try to find author in snippet
+        match = re.search(r"(?:by|author:?)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)", snippet, re.IGNORECASE)
+        if match:
+            return match.group(1).strip()
+        
+        # Try to find "Book Title by Author" pattern
+        match = re.search(r"by\s+([^.!?]+)", snippet, re.IGNORECASE)
+        if match:
+            author = match.group(1).strip()
+            # Take only first few words to avoid getting too much text
+            author_words = author.split()[:3]
+            return " ".join(author_words)
+        
+        return "Unknown Author"
+
+    # Enhance search query for Google
+    def _enhance_search_query_for_google(self, original_query: str) -> str:
+        """Enhance query specifically for Google book search."""
+        enhancements = {
+            "fantasy": "fantasy books novels fiction",
+            "romance": "romance books love story novels",
+            "mystery": "mystery thriller detective books novels",
+            "sci-fi": "science fiction books novels",
+            "tiểu thuyết": "novels fiction books",
+            "truyện ngắn": "short stories books",
+            "thơ": "poetry poems books"
+        }
+        
+        query_lower = original_query.lower()
+        for key, enhanced in enhancements.items():
+            if key in query_lower:
+                return f"{enhanced} {original_query}"
+        
+        return f"books novels {original_query}"
+
+    def _score_google_result(self, book_info: Dict) -> float:
+        """Score Google search result based on completeness."""
+        score = 0.3  # Base score for external results
+        
+        # Boost score based on data completeness
+        if book_info.get("authors") and book_info["authors"] != "Unknown Author":
+            score += 0.1
+        if book_info.get("thumbnail"):
+            score += 0.1
+        if len(book_info.get("description", "")) > 50:
+            score += 0.1
+        
+        # Boost based on source domain
+        source_url = book_info.get("source_url", "")
+        if "amazon.com" in source_url or "goodreads.com" in source_url:
+            score += 0.1
+        
+        book_info["similarity_score"] = min(score, 0.7)  # Cap at 0.7
+        return book_info
+
+
     async def process_chat_message_with_rag(
         self, 
         session_id: str, 
@@ -409,18 +670,61 @@ class ChatService:
         use_rag: bool = True
     ) -> Dict[str, Any]:
         """
-        Process a chat message with RAG (Retrieval-Augmented Generation).
-        
-        Args:
-            session_id: Chat session ID
-            user_id: User ID
-            user_message: User's message
-            use_rag: Whether to use RAG for response generation
-            
-        Returns:
-            Dict with user message, bot response, and context used
+        Process a chat message with RAG and duplicate detection.
         """
+        print(f"🔄 DEBUG - Starting process_chat_message_with_rag")
+        print(f"🔄 DEBUG - session_id: {session_id}, user_id: {user_id}")
+        print(f"🔄 DEBUG - user_message: '{user_message}', use_rag: {use_rag}")
+        logger.info(f"🔄 Processing chat message for session {session_id}")
+        
         try:
+            # Check for duplicate query first
+            duplicate_check = await self._check_similar_queries(
+                session_id=session_id, 
+                user_message=user_message,
+                similarity_threshold=0.85,
+                window_minutes=5
+            )
+            
+            if duplicate_check and duplicate_check.get("duplicate_found"):
+                logger.info(f"🔄 Duplicate query detected for session {session_id}")
+                
+                # Save user message
+                user_msg_result = await self.save_chat_message(
+                    session_id=session_id,
+                    role="user",
+                    content=user_message
+                )
+                
+                # Use cached response with note
+                cached_response = duplicate_check["cached_response"]
+                enhanced_response = f"Tôi nhận thấy bạn vừa hỏi câu tương tự (độ tương đồng: {duplicate_check['similarity_score']:.2f}). Đây là gợi ý từ lần trước:\n\n{cached_response}"
+                
+                bot_msg_result = await self.save_chat_message(
+                    session_id=session_id,
+                    role="assistant",
+                    content=enhanced_response,
+                    metadata={
+                        "duplicate_detected": True,
+                        "original_timestamp": str(duplicate_check["original_timestamp"]),
+                        "similarity_score": duplicate_check["similarity_score"],
+                        "cached_metadata": duplicate_check["cached_metadata"]
+                    }
+                )
+                
+                return {
+                    "success": True,
+                    "user_message": user_msg_result["message"],
+                    "bot_message": bot_msg_result["message"],
+                    "context": {
+                        "duplicate_detected": True,
+                        "similarity_score": duplicate_check["similarity_score"],
+                        "books_used": duplicate_check.get("cached_metadata", []),
+                        "rag_enabled": use_rag
+                    }
+                }
+            
+            # Normal processing if no duplicate
             # Save user message
             user_msg_result = await self.save_chat_message(
                 session_id=session_id,
@@ -432,9 +736,14 @@ class ChatService:
                 return {"success": False, "error": "Failed to save user message"}
             
             # Generate bot response
+            print(f"🔄 DEBUG - Calling _generate_bot_response")
+            logger.info(f"🔄 Generating bot response for session {session_id}")
+            
             bot_response_data = await self._generate_bot_response(session_id)
             
+            print(f"🔄 DEBUG - Bot response generation completed, success: {bot_response_data.get('success', False)}")
             if not bot_response_data.get("success"):
+                print(f"🔄 DEBUG ERROR - Bot response generation failed: {bot_response_data.get('error', 'Unknown error')}")
                 return {"success": False, "error": "Failed to generate bot response"}
             
             # Save bot response
@@ -442,11 +751,13 @@ class ChatService:
                 session_id=session_id,
                 role="assistant",
                 content=bot_response_data["response"],
-                # metadata={
-                #     "context_books": bot_response_data.get("context_books", []),
-                #     "search_query": bot_response_data.get("search_query"),
-                #     "rag_used": use_rag
-                # }
+                metadata={
+                    "context_books": bot_response_data.get("context_books", []),
+                    "search_query": bot_response_data.get("search_query"),
+                    "fallback_used": bot_response_data.get("fallback_used", False),
+                    "sources": bot_response_data.get("sources", []),
+                    "max_local_similarity": bot_response_data.get("max_local_similarity", 0)
+                }
             )
             
             if not bot_msg_result.get("success"):
@@ -459,22 +770,34 @@ class ChatService:
                 "context": {
                     "books_used": bot_response_data.get("context_books", []),
                     "search_query": bot_response_data.get("search_query"),
+                    "fallback_used": bot_response_data.get("fallback_used", False),
+                    "sources": bot_response_data.get("sources", []),
+                    "max_local_similarity": bot_response_data.get("max_local_similarity", 0),
                     "rag_enabled": use_rag
                 }
             }
             
         except Exception as e:
+            print(f"🔄 DEBUG ERROR - Exception in process_chat_message_with_rag: {type(e).__name__}: {e}")
+            print(f"🔄 DEBUG ERROR - Exception traceback:")
+            import traceback
+            traceback.print_exc()
             logger.error(f"❌ Error processing chat message with RAG: {e}")
             return {"success": False, "error": str(e)}
         
     async def _generate_bot_response(self, session_id: str) -> Dict[str, Any]:
         # get session history by session_id sort by created_at asc
+        print(f"🔍 DEBUG - Starting _generate_bot_response for session: {session_id}")
+        logger.info(f"🔍 Starting bot response generation for session: {session_id}")
+        
         conn = self.get_db_conn()
         if not conn:
+            print("🔍 DEBUG ERROR - Database connection failed")
             return {"success": False, "error": "Database connection failed"}
         
         try:
             with conn.cursor() as cur:
+                print(f"🔍 DEBUG - Executing database query for session: {session_id}")
                 cur.execute(
                     """
                     SELECT message_type AS role, message_content AS content, created_at
@@ -485,7 +808,10 @@ class ChatService:
                     (session_id,)
                 )
                 messages = cur.fetchall()
+                print(f"🔍 DEBUG - Retrieved {len(messages)} messages from database")
+                
                 if not messages:
+                    print("🔍 DEBUG ERROR - No messages found")
                     return {"success": False, "error": "Message not found"}
              
                 tools = [
@@ -493,7 +819,7 @@ class ChatService:
                         "type": "function",
                         "function": {
                             "name": "semantic_search_books",
-                            "description": "Search books using semantic search",
+                            "description": "Search for books of ANY TYPE using semantic search. This tool can find all types of books: fiction, non-fiction, cookbooks, technical books, children's books, textbooks, etc.",
                             "parameters": {
                                 "type": "object",
                                 "properties": {
@@ -504,10 +830,29 @@ class ChatService:
                                 "required": ["query", "top_k", "search_type"]
                             }
                         }
-                    }
+                    },
+                    # {
+                    #     "type": "function",
+                    #     "function": {
+                    #         "name": "search_book_by_title",
+                    #         "description": "Search for a book by its title that contains the specified keywords.",
+                    #         "parameters": {
+                    #             "type": "object",
+                    #             "properties": {
+                    #                 "keywords": {"type": "string", "description": "Keywords to search in book titles"}
+                    #             },
+                    #             "required": ["keywords"]
+                    #         }
+                    #     }
+                    # }
                 ]
                 system_prompt = system_prompt = """
 You are a helpful assistant specialized in recommending books. 
+
+IMPORTANT RULES:
+- If the user asks for ANY TYPE of book recommendations, similar books, or related books, you MUST call the tool `semantic_search_books`.
+- The tool can search for ALL types of books including: fiction, non-fiction, cookbooks, textbooks, children's books, technical books, etc.
+- NEVER refuse to search for any book type - always try to help by calling the tool.
 
 Rules:
 - If the user asks for book recommendations, similar books, or related books, you MUST call the tool `semantic_search_books`.
@@ -518,18 +863,32 @@ Rules:
   * Example: 
       User: "Sách giống Harry Potter"
       Query: "fantasy, magic, wizard school, adventure"
+      User: "Sách về nấu ăn" → Query: "cooking, recipes, culinary, food"
+      User: "Sách giống Harry Potter" → Query: "fantasy, magic, wizard school, adventure"
+      User: "Sách về lập trình" → Query: "programming, coding, software development"
+      User: "Truyện tình cảm" → Query: "romance, love story, relationships"
+      User: "Sách giống Harry Potter" -> Query: "A fantasy novel about magic, a wizarding school, and exciting adventures."
 - After calling the tool, you MUST always answer the user’s request based on the tool results (even if not perfect).
 - The final answer format must be:
-
 "Dựa trên yêu cầu của bạn, tôi có thể đề xuất những cuốn sách sau:\n\n"
+"Base on your request, I can recommend the following books:\n\n"
 + (list each book with: ISBN, Title, Author, Short Description, Similarity Score)
 + Present the list in a clean, readable format (keep the same language as the books data)
++ If user query is in Vietnamese, answer in Vietnamese. If user query is in English, answer in English.
 """ 
+# - if user asks for specific book titles, authors, you can use the `search_book_by_title` tool instead.
+# After calling the tool, you MUST always answer the user’s request based on the tool results (even if not perfect).
+
                 payloadMessages = [
                     {"role": "system", "content": system_prompt},
                 ]
                 for message in messages:
                     payloadMessages.append({"role": message[0], "content": message[1]})
+                
+                print(f"🔍 DEBUG - Prepared {len(payloadMessages)} messages for LLM")
+                print(f"🔍 DEBUG - Calling LLM with model: gemini/gemini-2.0-flash")
+                logger.info(f"🔍 Calling LLM with {len(payloadMessages)} messages")
+                
                 response = completion(
                     model="gemini/gemini-2.0-flash",
                     messages=payloadMessages,
@@ -537,47 +896,200 @@ Rules:
                     tool_choice="auto"
 
                 )
+                
+                print(f"🔍 DEBUG - LLM response received")
+                print(f"🔍 DEBUG - Has tool calls: {bool(response.choices[0].message.tool_calls)}")
+                print(f"🔍 DEBUG - First response content: {response.choices[0].message.content}")
+                
                 if(response.choices[0].message.tool_calls):
+                    print(f"🔍 DEBUG - Processing tool call")
                     raw_params = response.choices[0].message.tool_calls[0].function.arguments
+                    print(f"🔍 DEBUG - Raw tool params: {raw_params}")
+                    
                     params_dict = json.loads(raw_params)
                     search_query = params_dict["query"]
                     top_k = params_dict["top_k"]
                     search_type = params_dict["search_type"]
+                    
+                    print(f"🔍 DEBUG - Parsed params - query: '{search_query}', top_k: {top_k}, search_type: '{search_type}'")
                     search_service = get_advanced_search_service()
-                    search_results = await search_service.semantic_search_v3(
+                    print(f"🔍 DEBUG - About to call semantic_search_v2 with query: '{search_query}', limit: {top_k}")
+                    logger.info(f"🔍 Calling semantic search with query: '{search_query}', limit: {top_k}")
+                    
+                    search_results = await search_service.semantic_search_v2(
                         query=search_query,
                         limit=top_k,
                         threshold=0.5
                     )
+                    
+                    print(f"🔍 DEBUG - Search results type: {type(search_results)}")
+                    print(f"🔍 DEBUG - Search results keys: {list(search_results.keys()) if isinstance(search_results, dict) else 'Not a dict'}")
+                    
+                    # Check if we need Google Search fallback
+                    # Handle both dict and list return types from search service
+                    if isinstance(search_results, dict):
+                        local_books = search_results.get("books", [])
+                        print(f"🔍 DEBUG - Search results is dict, extracted books from 'books' key")
+                    elif isinstance(search_results, list):
+                        local_books = search_results
+                        print(f"🔍 DEBUG - Search results is list, using directly as books")
+                    else:
+                        local_books = []
+                        print(f"🔍 DEBUG - Search results is unexpected type: {type(search_results)}, using empty list")
+                    
+                    print(f"🔍 DEBUG - Extracted local_books, count: {len(local_books)}")
+                    logger.info(f"🔍 Local search found {len(local_books)} books")
+                    logger.info(f"🔍 Local books sample: {local_books[:1] if local_books else 'No books'}")
+                    
+                    # Debug: check the structure of local_books
+                    if local_books:
+                        logger.info(f"🔍 First book type: {type(local_books[0])}")
+                        logger.info(f"🔍 First book structure: {local_books[0] if local_books else 'Empty'}")
+                        print(f"🔍 DEBUG - First book type: {type(local_books[0])}")
+                        print(f"🔍 DEBUG - First book structure: {local_books[0]}")
+                    
+                    # Handle different data structures safely
+                    similarity_scores = []
+                    print(f"🔍 DEBUG - Processing {len(local_books)} books for similarity scores")
+                    
+                    for i, book in enumerate(local_books):
+                        try:
+                            if isinstance(book, dict):
+                                score = book.get("similarity_score", 0)
+                                similarity_scores.append(score)
+                                print(f"🔍 DEBUG - Book {i+1} (dict): similarity_score = {score}")
+                            elif isinstance(book, (list, tuple)) and len(book) > 0:
+                                # If book is a list/tuple, try to find similarity score at common positions
+                                # This is a fallback - the actual structure should be determined from the search service
+                                similarity_scores.append(0.5)  # Default score
+                                print(f"🔍 DEBUG - Book {i+1} (list/tuple): using default score = 0.5")
+                                print(f"🔍 DEBUG - Book {i+1} content: {book}")
+                            else:
+                                logger.warning(f"🔍 Unexpected book structure: {type(book)} - {book}")
+                                print(f"🔍 DEBUG - Book {i+1} (unexpected): type = {type(book)}, content = {book}")
+                                similarity_scores.append(0.0)
+                        except Exception as book_error:
+                            logger.error(f"🔍 Error processing book {i+1}: {book_error}")
+                            print(f"🔍 DEBUG ERROR - Book {i+1}: {book_error}")
+                            similarity_scores.append(0.0)
+                    
+                    max_similarity = max(similarity_scores) if similarity_scores else 0
+                    print(f"🔍 DEBUG - Similarity scores: {similarity_scores}")
+                    print(f"🔍 DEBUG - Max similarity: {max_similarity}")
+                    
+                    fallback_used = False
+                    sources = ["semantic_local"]
+                    combined_results = {"books": local_books}
+                    
+                    print(f"🔍 DEBUG - Combined results created with {len(combined_results.get('books', []))} books")
+                    logger.info(f"🔍 Combined results initialized with {len(combined_results.get('books', []))} books")
+                    
+                    # Fallback to Google Search if similarity < 0.6 or too few results
+                    if max_similarity < 0.8 or len(local_books) < 2:
+                        logger.info(f"🔍 Low similarity ({max_similarity:.3f}), trying Google Search fallback")
+                        
+                        try:
+                            # Check if Google API keys are configured
+                            if hasattr(settings, 'GOOGLE_API_KEY') and hasattr(settings, 'GOOGLE_CSE_ID'):
+                                # Enhance query for Google Search
+                                enhanced_query = self._enhance_search_query_for_google(search_query)
+                                google_results = await self._google_search_books(enhanced_query)
+                                
+                                if google_results.get("success") and google_results.get("books"):
+                                    # Score Google results
+                                    google_books = []
+                                    for book in google_results["books"]:
+                                        scored_book = self._score_google_result(book)
+                                        google_books.append(scored_book)
+                                    
+                                    # Combine results
+                                    combined_results = {
+                                        "books": local_books + google_books[:3],  # Max 3 Google results
+                                        "local_count": len(local_books),
+                                        "external_count": len(google_books[:3])
+                                    }
+                                    
+                                    fallback_used = True
+                                    sources = ["semantic_local", "google_search"]
+                                    logger.info(f"✅ Google Search found {len(google_books)} additional books")
+                                else:
+                                    logger.warning("❌ Google Search fallback failed")
+                            else:
+                                logger.warning("⚠️ Google API credentials not configured, skipping fallback")
+                        except Exception as fallback_error:
+                            logger.error(f"❌ Google Search fallback error: {fallback_error}")
+                    
                     # append tool call from before response
                     payloadMessages.append({
                         "role": "assistant",
                         "tool_calls": response.choices[0].message.tool_calls
                     })
-                    payloadMessages.append({"role": "tool", "tool_call_id": response.choices[0].message.tool_calls[0].id, "content": json.dumps(search_results)})
+                    payloadMessages.append({
+                        "role": "tool", 
+                        "tool_call_id": response.choices[0].message.tool_calls[0].id, 
+                        "content": json.dumps(combined_results)
+                    })
                     print(payloadMessages)
+                    print(f"🔍 DEBUG - Making second LLM call with {len(payloadMessages)} messages")
+                    logger.info(f"🔍 Making second LLM call with tool results")
+                    
                     response = completion(
                         model="gemini/gemini-2.0-flash",
                         messages=payloadMessages,
                         tools=tools,
                         tool_choice="auto"
                     )
+                    
+                    print(f"🔍 DEBUG - Second LLM call completed")
+                    
+                    # Debug the response content
+                    print(f"🔍 DEBUG - Response type: {type(response)}")
+                    print(f"🔍 DEBUG - Response choices: {len(response.choices) if hasattr(response, 'choices') else 'No choices'}")
+                    if hasattr(response, 'choices') and len(response.choices) > 0:
+                        message = response.choices[0].message
+                        print(f"🔍 DEBUG - Message content: {message.content}")
+                        print(f"🔍 DEBUG - Message content type: {type(message.content)}")
+                        print(f"🔍 DEBUG - Message content length: {len(message.content) if message.content else 'None/0'}")
+                    
+                    # Log final results
+                    final_books = combined_results.get("books", [])
+                    print(f"🔍 DEBUG - Final response ready with {len(final_books)} books")
+                    logger.info(f"📚 Final combined results: {len(final_books)} books")
+                    logger.info(f"📚 Sample book: {final_books[0] if final_books else 'No books'}")
+                    
+                    # Extract response content safely
+                    response_content = None
+                    if hasattr(response, 'choices') and len(response.choices) > 0:
+                        response_content = response.choices[0].message.content
+                    
+                    if not response_content:
+                        print(f"🔍 DEBUG ERROR - No response content found, using fallback")
+                        response_content = "Xin lỗi, tôi không thể tạo phản hồi phù hợp lúc này. Vui lòng thử lại."
+                    
                     return {
                         "success": True,
-                        "response": response.choices[0].message.content,
-                        "context_books": search_results,
-                        "search_query": search_query
+                        "response": response_content,
+                        "context_books": combined_results.get("books", []),
+                        "search_query": search_query,
+                        "fallback_used": fallback_used,
+                        "sources": sources,
+                        "max_local_similarity": max_similarity
                     }
                 return {
                     "success": True,
-                    "response": response.choices[0].message.content,
+                    "response": response.choices[0].message.content if (hasattr(response, 'choices') and len(response.choices) > 0 and response.choices[0].message.content) else "Xin lỗi, tôi không thể tạo phản hồi lúc này.",
                     "context_books": [],
                     "search_query": None
                 }
         except Exception as e:
+            print(f"🔍 DEBUG ERROR - Exception in _generate_bot_response: {type(e).__name__}: {e}")
+            print(f"🔍 DEBUG ERROR - Exception traceback:")
+            import traceback
+            traceback.print_exc()
             logger.error(f"❌ Error getting session history: {e}")
             return {"success": False, "error": str(e)}
         finally:
+            print(f"🔍 DEBUG - Closing database connection")
             conn.close()
         
     async def _get_recent_conversation_context(self, session_id: str) -> List[Dict[str, Any]]:
