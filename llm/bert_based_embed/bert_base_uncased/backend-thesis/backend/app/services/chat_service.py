@@ -163,13 +163,28 @@ class ChatService:
                 messages = []
                 
                 for message in messages_data:
-                    messages.append({
+                    message_data = {
                         "message_id": message[0],
                         "role": message[1],
                         "content": message[2],
                         "metadata": message[3],
                         "created_at": message[4]
-                    })
+                    }
+                    
+                    # If the message is from assistant and has metadata
+                    if message[1] == "assistant" and message[3]:
+                        # Add context information to make it consistent with the chat_with_rag response
+                        context = {
+                            "books_used": message[3].get("context_books", []),
+                            "search_query": message[3].get("search_query"),
+                            "fallback_used": message[3].get("fallback_used", False),
+                            "sources": message[3].get("sources", []),
+                            "max_local_similarity": message[3].get("max_local_similarity", 0),
+                            "rag_enabled": True
+                        }
+                        message_data["context"] = context
+                    
+                    messages.append(message_data)
                 
                 return {
                     "success": True,
@@ -254,7 +269,7 @@ class ChatService:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT message_type AS role, message_content AS content, created_at
+                    SELECT message_type AS role, message_content AS content, intent_data AS metadata, created_at
                     FROM chat_messages_bert_base
                     WHERE session_id = %s
                     ORDER BY created_at ASC
@@ -274,18 +289,40 @@ class ChatService:
                 response = completion(
                     model="gemini/gemini-2.0-flash", 
                     messages=payloadMessages)
+                
+                # Create metadata for the response
+                metadata = {
+                    "sources": [],
+                    "search_query": None,
+                    "context_books": [],
+                    "fallback_used": False,
+                    "max_local_similarity": 0
+                }
+                
+                # Save the message with metadata
+                saved_msg = await self.save_chat_message(
+                    session_id=session_id,
+                    role="assistant",
+                    content=response.choices[0].message.content,
+                    metadata=metadata
+                )
+                
+                # Format the response to match process_chat_message_with_rag
                 res_message = {
                     "role": "assistant",
                     "content": response.choices[0].message.content,
-                    "created_at": datetime.now()
+                    "created_at": datetime.now(),
+                    "metadata": metadata,
+                    "context": {
+                        "books_used": [],
+                        "search_query": None,
+                        "fallback_used": False,
+                        "sources": [],
+                        "max_local_similarity": 0,
+                        "rag_enabled": False
+                    }
                 }
-                print(res_message)
-                await self.save_chat_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=response.choices[0].message.content
-                )
-                # todo: insert response to database
+                
                 return res_message
 
         except Exception as e:

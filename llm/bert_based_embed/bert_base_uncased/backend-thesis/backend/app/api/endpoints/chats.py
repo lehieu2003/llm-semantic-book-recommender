@@ -52,6 +52,9 @@ async def get_chat_history(
 ):
     """
     Get chat history for a session.
+    
+    Returns complete message history including all metadata and context information
+    for messages processed with RAG, matching the format of chat_with_rag responses.
     """
     user_id = current_user.get("user_id")
     result = await chat_service.get_chat_history(
@@ -151,10 +154,23 @@ async def save_chat_message(
     if not result["success"]:
         raise HTTPException(status_code=500, detail=result["error"])
     
+    # Add context for consistency with chat_with_rag
+    context = {}
+    if result_bot.get("metadata"):
+        context = {
+            "books_used": result_bot["metadata"].get("context_books", []),
+            "search_query": result_bot["metadata"].get("search_query"),
+            "fallback_used": result_bot["metadata"].get("fallback_used", False),
+            "sources": result_bot["metadata"].get("sources", []),
+            "max_local_similarity": result_bot["metadata"].get("max_local_similarity", 0),
+            "rag_enabled": False
+        }
+    
     return {
         "success": True,
         "message": result["message"],
-        "bot_message": result_bot["content"]
+        "bot_message": result_bot["content"],
+        "context": context
     }
 
 @router.post("/messages/rag", response_model=Dict)
