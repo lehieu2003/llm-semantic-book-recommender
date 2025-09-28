@@ -47,8 +47,11 @@ class Settings(BaseSettings):
     
     # BERT model configuration
     BERT_MODEL_NAME: str = "intfloat/multilingual-e5-large" 
-    # BERT_MODEL_NAME: str = "BAAI/bge-m3"
-    # BERT_MODEL_NAME: str = "bert-base-uncased"
+    # EMBEDDING_MODEL_NAME: str = "BAAI/bge-m3"
+    # EMBEDDING_MODEL_NAME: str = "bert-base-uncased"
+    # EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
+    # EMBEDDING_MODEL_NAME: str = "mistral-embed"
+    
     EMBEDDING_DIMENSION: int = 1024  
     
     # Search settings
