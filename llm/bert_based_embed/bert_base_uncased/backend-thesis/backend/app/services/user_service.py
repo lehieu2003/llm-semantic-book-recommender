@@ -656,8 +656,6 @@ class UserService:
         Returns:
             Dictionary with success status and message
         """
-        if role is not None and role not in ['user', 'admin']:
-            return {"success": False, "error": "Invalid role specified"}
         
         # Check if there's anything to update
         update_fields = {}
@@ -668,7 +666,9 @@ class UserService:
         if full_name is not None:
             update_fields["full_name"] = full_name
         if role is not None:
-            update_fields["role"] = f"{role}::user_role"
+            if role not in ['user', 'admin']:
+                return {"success": False, "error": "Invalid role specified"}
+            update_fields["role"] = role
         if avatar_url is not None:
             update_fields["avatar_url"] = avatar_url
         
@@ -710,11 +710,8 @@ class UserService:
                 params = []
                 
                 for key, value in update_fields.items():
-                    if key == "role":
-                        set_clauses.append(f"{key} = {value}")
-                    else:
-                        set_clauses.append(f"{key} = %s")
-                        params.append(value)
+                    set_clauses.append(f"{key} = %s")
+                    params.append(value)
                 
                 query = f"UPDATE users SET {', '.join(set_clauses)} WHERE user_id = %s"
                 params.append(user_id)

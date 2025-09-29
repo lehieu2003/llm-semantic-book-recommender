@@ -39,7 +39,7 @@ async def get_book_detail(
     """
     Get detailed book information by ISBN13 (admin only).
     """
-    result = await book_service.get_book_detail(isbn13)
+    result = await book_service.get_book(isbn13)
     
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error", "Book not found"))

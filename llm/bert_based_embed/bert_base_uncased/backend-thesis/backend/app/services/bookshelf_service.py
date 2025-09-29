@@ -36,7 +36,7 @@ class BookshelfService:
         
 
     
-    async def add_book_to_bookshelf(self, user_id: str, isbn13: str, status: str = 'want_to_read', notes: Optional[str] = None, rating: Optional[float] = None):
+    async def add_book_to_bookshelf(self, user_id: str, isbn13: str, status: str = 'want_to_read', notes: Optional[str] = None, personal_rating: Optional[float] = None):
         """Add a book to user's bookshelf."""
         conn = self.get_db_conn()
         if not conn:
@@ -56,7 +56,7 @@ class BookshelfService:
                 # Check if book is already in bookshelf
                 cur.execute(
                     """
-                    SELECT item_id, status FROM bookshelf 
+                    SELECT id, status FROM bookshelf 
                     WHERE user_id = %s AND isbn13 = %s
                     """,
                     (user_id, isbn13)
@@ -68,11 +68,11 @@ class BookshelfService:
                     cur.execute(
                         """
                         UPDATE bookshelf
-                        SET status = %s, notes = %s, rating = %s, updated_at = CURRENT_TIMESTAMP
-                        WHERE item_id = %s
-                        RETURNING item_id, status, notes, rating, created_at, updated_at
+                        SET status = %s, notes = %s, personal_rating = %s, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s
+                        RETURNING id, status, notes, personal_rating, added_at, updated_at
                         """,
-                        (status, notes, rating, existing[0])
+                        (status, notes, personal_rating, existing[0])
                     )
                     
                     item = cur.fetchone()
@@ -82,13 +82,13 @@ class BookshelfService:
                         "success": True,
                         "message": f"Book updated in bookshelf with status: {status}",
                         "item": {
-                            "item_id": item[0],
+                            "id": item[0],
                             "user_id": user_id,
                             "isbn13": isbn13,
                             "status": item[1],
                             "notes": item[2],
-                            "rating": float(item[3]) if item[3] else None,
-                            "created_at": item[4],
+                            "personal_rating": float(item[3]) if item[3] else None,
+                            "added_at": item[4],
                             "updated_at": item[5]
                         }
                     }
@@ -96,11 +96,11 @@ class BookshelfService:
                 # Add new entry
                 cur.execute(
                     """
-                    INSERT INTO bookshelf (user_id, isbn13, status, notes, rating)
+                    INSERT INTO bookshelf (user_id, isbn13, status, notes, personal_rating)
                     VALUES (%s, %s, %s, %s, %s)
-                    RETURNING item_id, status, notes, rating, created_at, updated_at
+                    RETURNING id, status, notes, personal_rating, added_at, updated_at
                     """,
-                    (user_id, isbn13, status, notes, rating)
+                    (user_id, isbn13, status, notes, personal_rating)
                 )
                 
                 item = cur.fetchone()
@@ -110,13 +110,13 @@ class BookshelfService:
                     "success": True,
                     "message": f"Book added to bookshelf with status: {status}",
                     "item": {
-                        "item_id": item[0],
+                        "id": item[0],
                         "user_id": user_id,
                         "isbn13": isbn13,
                         "status": item[1],
                         "notes": item[2],
-                        "rating": float(item[3]) if item[3] else None,
-                        "created_at": item[4],
+                        "personal_rating": float(item[3]) if item[3] else None,
+                        "added_at": item[4],
                         "updated_at": item[5]
                     }
                 }
@@ -139,7 +139,7 @@ class BookshelfService:
                     """
                     DELETE FROM bookshelf
                     WHERE user_id = %s AND isbn13 = %s
-                    RETURNING item_id
+                    RETURNING id
                     """,
                     (user_id, isbn13)
                 )
@@ -161,7 +161,7 @@ class BookshelfService:
         finally:
             conn.close()
     
-    async def update_bookshelf_item(self, user_id: str, isbn13: str, status: Optional[str] = None, notes: Optional[str] = None, rating: Optional[float] = None):
+    async def update_bookshelf_item(self, user_id: str, isbn13: str, status: Optional[str] = None, notes: Optional[str] = None, personal_rating: Optional[float] = None):
         """Update a bookshelf item."""
         conn = self.get_db_conn()
         if not conn:
@@ -172,7 +172,7 @@ class BookshelfService:
                 # Check if item exists
                 cur.execute(
                     """
-                    SELECT item_id FROM bookshelf
+                    SELECT id FROM bookshelf
                     WHERE user_id = %s AND isbn13 = %s
                     """,
                     (user_id, isbn13)
@@ -194,9 +194,9 @@ class BookshelfService:
                     update_fields.append("notes = %s")
                     params.append(notes)
                 
-                if rating is not None:
-                    update_fields.append("rating = %s")
-                    params.append(rating)
+                if personal_rating is not None:
+                    update_fields.append("personal_rating = %s")
+                    params.append(personal_rating)
                 
                 if not update_fields:
                     return {"success": False, "error": "No fields to update"}
@@ -211,8 +211,8 @@ class BookshelfService:
                 query = f"""
                 UPDATE bookshelf
                 SET {", ".join(update_fields)}
-                WHERE item_id = %s
-                RETURNING item_id, isbn13, status, notes, rating, created_at, updated_at
+                WHERE id = %s
+                RETURNING id, isbn13, status, notes, personal_rating, added_at, updated_at
                 """
                 
                 cur.execute(query, params)
@@ -223,13 +223,13 @@ class BookshelfService:
                     "success": True,
                     "message": "Bookshelf item updated successfully",
                     "item": {
-                        "item_id": updated_item[0],
+                        "id": updated_item[0],
                         "user_id": user_id,
                         "isbn13": updated_item[1],
                         "status": updated_item[2],
                         "notes": updated_item[3],
-                        "rating": float(updated_item[4]) if updated_item[4] else None,
-                        "created_at": updated_item[5],
+                        "personal_rating": float(updated_item[4]) if updated_item[4] else None,
+                        "added_at": updated_item[5],
                         "updated_at": updated_item[6]
                     }
                 }
@@ -251,12 +251,12 @@ class BookshelfService:
                 # Build query
                 query = """
                 SELECT 
-                    bs.item_id, 
+                    bs.id, 
                     bs.isbn13, 
                     bs.status, 
                     bs.notes, 
-                    bs.rating, 
-                    bs.created_at, 
+                    bs.personal_rating, 
+                    bs.added_at, 
                     bs.updated_at,
                     b.title,
                     b.authors,
@@ -283,12 +283,12 @@ class BookshelfService:
                 
                 for item in items_data:
                     items.append({
-                        "item_id": item[0],
+                        "id": item[0],
                         "isbn13": item[1],
                         "status": item[2],
                         "notes": item[3],
-                        "rating": float(item[4]) if item[4] else None,
-                        "created_at": item[5],
+                        "personal_rating": float(item[4]) if item[4] else None,
+                        "added_at": item[5],
                         "updated_at": item[6],
                         "book": {
                             "isbn13": item[1],
@@ -348,9 +348,9 @@ class BookshelfService:
                 # Get average rating
                 cur.execute(
                     """
-                    SELECT AVG(rating) 
+                    SELECT AVG(personal_rating) 
                     FROM bookshelf 
-                    WHERE user_id = %s AND rating IS NOT NULL
+                    WHERE user_id = %s AND personal_rating IS NOT NULL
                     """,
                     (user_id,)
                 )

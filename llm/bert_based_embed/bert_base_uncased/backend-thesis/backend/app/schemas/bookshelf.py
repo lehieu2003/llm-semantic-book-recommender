@@ -9,7 +9,7 @@ class BookshelfItemBase(BaseModel):
     isbn13: str
     status: str
     notes: Optional[str] = None
-    rating: Optional[float] = None
+    rating: Optional[float] = None  # Field name kept as 'rating' in API schema for backward compatibility
 
 class BookshelfItemCreate(BookshelfItemBase):
     """
@@ -29,9 +29,9 @@ class BookshelfItem(BookshelfItemBase):
     """
     Schema for a bookshelf item.
     """
-    item_id: str
+    id: str  # Changed from item_id to id to match database schema
     user_id: str
-    created_at: datetime
+    added_at: datetime  # Changed from created_at to added_at to match database schema
     updated_at: datetime
 
 class BookshelfStats(BaseModel):

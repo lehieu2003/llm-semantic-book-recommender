@@ -54,7 +54,7 @@ class FavoriteService:
                 # Check if book is already in favorites
                 cur.execute(
                     """
-                    SELECT favorite_id FROM favorites
+                    SELECT id FROM favorites
                     WHERE user_id = %s AND isbn13 = %s
                     """,
                     (user_id, isbn13)
@@ -67,8 +67,8 @@ class FavoriteService:
                         """
                         UPDATE favorites
                         SET tags = %s, notes = %s, updated_at = CURRENT_TIMESTAMP
-                        WHERE favorite_id = %s
-                        RETURNING favorite_id, tags, notes, created_at, updated_at
+                        WHERE id = %s
+                        RETURNING id, tags, notes, created_at, updated_at
                         """,
                         (tags, notes, existing[0])
                     )
@@ -80,7 +80,7 @@ class FavoriteService:
                         "success": True,
                         "message": "Book updated in favorites",
                         "item": {
-                            "favorite_id": item[0],
+                            "id": item[0],
                             "user_id": user_id,
                             "isbn13": isbn13,
                             "tags": item[1],
@@ -95,7 +95,7 @@ class FavoriteService:
                     """
                     INSERT INTO favorites (user_id, isbn13, tags, notes)
                     VALUES (%s, %s, %s, %s)
-                    RETURNING favorite_id, tags, notes, created_at, updated_at
+                    RETURNING id, tags, notes, created_at, updated_at
                     """,
                     (user_id, isbn13, tags, notes)
                 )
@@ -107,7 +107,7 @@ class FavoriteService:
                     "success": True,
                     "message": "Book added to favorites",
                     "item": {
-                        "favorite_id": item[0],
+                        "id": item[0],
                         "user_id": user_id,
                         "isbn13": isbn13,
                         "tags": item[1],
@@ -135,7 +135,7 @@ class FavoriteService:
                     """
                     DELETE FROM favorites
                     WHERE user_id = %s AND isbn13 = %s
-                    RETURNING favorite_id
+                    RETURNING id
                     """,
                     (user_id, isbn13)
                 )
@@ -168,7 +168,7 @@ class FavoriteService:
                 # Check if item exists
                 cur.execute(
                     """
-                    SELECT favorite_id FROM favorites
+                    SELECT id FROM favorites
                     WHERE user_id = %s AND isbn13 = %s
                     """,
                     (user_id, isbn13)
@@ -203,8 +203,8 @@ class FavoriteService:
                 query = f"""
                 UPDATE favorites
                 SET {", ".join(update_fields)}
-                WHERE favorite_id = %s
-                RETURNING favorite_id, isbn13, tags, notes, created_at, updated_at
+                WHERE id = %s
+                RETURNING id, isbn13, tags, notes, created_at, updated_at
                 """
                 
                 cur.execute(query, params)
@@ -215,7 +215,7 @@ class FavoriteService:
                     "success": True,
                     "message": "Favorite item updated successfully",
                     "item": {
-                        "favorite_id": updated_item[0],
+                        "id": updated_item[0],
                         "user_id": user_id,
                         "isbn13": updated_item[1],
                         "tags": updated_item[2],
@@ -242,7 +242,7 @@ class FavoriteService:
                 cur.execute(
                     """
                     SELECT 
-                        f.favorite_id, 
+                        f.id, 
                         f.isbn13, 
                         f.tags, 
                         f.notes, 
@@ -267,7 +267,7 @@ class FavoriteService:
                 
                 for item in items_data:
                     items.append({
-                        "favorite_id": item[0],
+                        "id": item[0],
                         "isbn13": item[1],
                         "tags": item[2],
                         "notes": item[3],
@@ -401,7 +401,7 @@ class FavoriteService:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT favorite_id FROM favorites
+                    SELECT id FROM favorites
                     WHERE user_id = %s AND isbn13 = %s
                     """,
                     (user_id, isbn13)

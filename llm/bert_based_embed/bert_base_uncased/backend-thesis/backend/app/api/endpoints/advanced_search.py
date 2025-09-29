@@ -165,91 +165,91 @@ async def hybrid_search(
         logger.error(f"Error in hybrid search: {e}")
         raise HTTPException(status_code=500, detail="Hybrid search failed")
 
-@router.post("/embeddings/generate")
-async def generate_embeddings(
-    background_tasks: BackgroundTasks,
-    batch_size: int = Query(50, ge=1, le=200, description="Batch size for processing"),
-    current_user: dict = Depends(get_current_user),
-    search_service: AdvancedSearchService = Depends(get_advanced_search_service)
-):
-    """
-    Generate embeddings for books that don't have them.
+# @router.post("/embeddings/generate")
+# async def generate_embeddings(
+#     background_tasks: BackgroundTasks,
+#     batch_size: int = Query(50, ge=1, le=200, description="Batch size for processing"),
+#     current_user: dict = Depends(get_current_user),
+#     search_service: AdvancedSearchService = Depends(get_advanced_search_service)
+# ):
+#     """
+#     Generate embeddings for books that don't have them.
     
-    This endpoint requires authentication and generates embeddings in the background.
-    Useful for initial setup or when new books are added to the database.
-    """
-    try:
-        # Start embedding generation in background
-        background_tasks.add_task(
-            search_service.generate_and_store_embeddings,
-            batch_size
-        )
+#     This endpoint requires authentication and generates embeddings in the background.
+#     Useful for initial setup or when new books are added to the database.
+#     """
+#     try:
+#         # Start embedding generation in background
+#         background_tasks.add_task(
+#             search_service.generate_and_store_embeddings,
+#             batch_size
+#         )
         
-        return {
-            "success": True,
-            "message": f"Embedding generation started for up to {batch_size} books",
-            "batch_size": batch_size,
-            "status": "processing"
-        }
+#         return {
+#             "success": True,
+#             "message": f"Embedding generation started for up to {batch_size} books",
+#             "batch_size": batch_size,
+#             "status": "processing"
+#         }
         
-    except Exception as e:
-        logger.error(f"Error starting embedding generation: {e}")
-        raise HTTPException(status_code=500, detail="Failed to start embedding generation")
+#     except Exception as e:
+#         logger.error(f"Error starting embedding generation: {e}")
+# #         raise HTTPException(status_code=500, detail="Failed to start embedding generation")
 
-@router.get("/embeddings/status")
-async def get_embedding_status(
-    embedding_service: EmbeddingService = Depends(get_embedding_service)
-):
-    """
-    Get status information about the embedding service.
+# @router.get("/embeddings/status")
+# async def get_embedding_status(
+#     embedding_service: EmbeddingService = Depends(get_embedding_service)
+# ):
+#     """
+#     Get status information about the embedding service.
     
-    Returns information about the loaded model, cache status, and configuration.
-    """
-    try:
-        cache_info = embedding_service.get_cache_info()
+#     Returns information about the loaded model, cache status, and configuration.
+#     """
+#     try:
+#         cache_info = embedding_service.get_cache_info()
         
-        return {
-            "success": True,
-            "embedding_service": {
-                "model_loaded": cache_info["model_loaded"],
-                "model_name": cache_info["model_name"],
-                "cache_size": cache_info["cache_size"],
-                "max_cache_size": cache_info["max_cache_size"]
-            },
-            "configuration": {
-                "bert_model_name": settings.BERT_MODEL_NAME,
-                "embedding_dimension": settings.EMBEDDING_DIMENSION,
-                "semantic_threshold": settings.SEMANTIC_SEARCH_THRESHOLD,
-                "batch_size": settings.EMBEDDING_BATCH_SIZE
-            }
-        }
+#         return {
+#             "success": True,
+#             "embedding_service": {
+#                 "model_loaded": cache_info["model_loaded"],
+#                 "model_name": cache_info["model_name"],
+#                 "cache_size": cache_info["cache_size"],
+#                 "max_cache_size": cache_info["max_cache_size"]
+#             },
+#             "configuration": {
+#                 "bert_model_name": settings.BERT_MODEL_NAME,
+#                 "embedding_dimension": settings.EMBEDDING_DIMENSION,
+#                 "semantic_threshold": settings.SEMANTIC_SEARCH_THRESHOLD,
+#                 "batch_size": settings.EMBEDDING_BATCH_SIZE
+#             }
+#         }
         
-    except Exception as e:
-        logger.error(f"Error getting embedding status: {e}")
-        raise HTTPException(status_code=500, detail="Failed to get embedding status")
+#     except Exception as e:
+#         logger.error(f"Error getting embedding status: {e}")
+#         raise HTTPException(status_code=500, detail="Failed to get embedding status")
 
-@router.post("/embeddings/cache/clear")
-async def clear_embedding_cache(
-    current_user: dict = Depends(get_current_user),
-    embedding_service: EmbeddingService = Depends(get_embedding_service)
-):
-    """
-    Clear the embedding cache.
+# @router.post("/embeddings/cache/clear")
+# async def clear_embedding_cache(
+#     current_user: dict = Depends(get_current_user),
+#     embedding_service: EmbeddingService = Depends(get_embedding_service)
+# ):
+#     """
+#     Clear the embedding cache.
     
-    Requires authentication. Useful for freeing memory or forcing
-    re-computation of embeddings.
-    """
-    try:
-        embedding_service.clear_cache()
+#     Requires authentication. Useful for freeing memory or forcing
+#     re-computation of embeddings.
+#     """
+#     try:
+#         embedding_service.clear_cache()
         
-        return {
-            "success": True,
-            "message": "Embedding cache cleared successfully"
-        }
+#         return {
+#             "success": True,
+#             "message": "Embedding cache cleared successfully"
+#         }
         
-    except Exception as e:
-        logger.error(f"Error clearing embedding cache: {e}")
-        raise HTTPException(status_code=500, detail="Failed to clear embedding cache")
+#     except Exception as e:
+#         logger.error(f"Error clearing embedding cache: {e}")
+#         raise HTTPException(status_code=500, detail="Failed to clear embedding cache")
 
 @router.get("/test")
 async def test_search_functionality():
