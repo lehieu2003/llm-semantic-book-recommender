@@ -68,7 +68,6 @@ Bạn đã chuyển đổi **thành công** tất cả code từ UI_v6 (Flask) s
 ### **Admin Management** ✅
 
 - GET `/api/admin/users` → GET `/api/v1/admin/users`
-- PUT `/api/admin/users/<user_id>/role` → PUT `/api/v1/admin/users/{user_id}/role`
 - POST `/api/admin/users` → POST `/api/v1/admin/users`
 - GET `/api/admin/users/<user_id>` → GET `/api/v1/admin/users/{user_id}`
 - PUT `/api/admin/users/<user_id>` → PUT `/api/v1/admin/users/{user_id}`

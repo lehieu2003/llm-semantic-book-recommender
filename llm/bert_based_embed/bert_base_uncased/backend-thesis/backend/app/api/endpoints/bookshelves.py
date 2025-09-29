@@ -23,7 +23,7 @@ async def add_book_to_bookshelf(
         isbn13=item_data.isbn13,
         status=item_data.status,
         notes=item_data.notes,
-        rating=item_data.rating
+        personal_rating=item_data.rating
     )
     
     if not result["success"]:
@@ -70,7 +70,7 @@ async def update_bookshelf_item(
         isbn13=isbn13,
         status=item_data.status,
         notes=item_data.notes,
-        rating=item_data.rating
+        personal_rating=item_data.rating
     )
     
     if not result["success"]:

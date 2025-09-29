@@ -199,16 +199,17 @@ class BookService:
                 books = []
                 
                 for book in books_data:
+                    # Ensure required fields are not None and handle optional fields safely
                     books.append(BookSearchResult(
                         isbn13=book[0],
-                        title=book[1],
-                        authors=book[2],
+                        title=book[1] or "", # Ensure title isn't None
+                        authors=book[2] or "", # Handle None authors with empty string
                         description=book[3],
                         image_url=book[4],
                         average_rating=float(book[5]) if book[5] else 0.0,
                         ratings_count=book[6] or 0,
-                        num_pages=book[7],
-                        published_year=book[8],
+                        num_pages=book[7] or 0,
+                        published_year=book[8] or 0,
                         categories=book[9],
                         simple_categories=book[10]
                     ))
@@ -257,7 +258,7 @@ class BookService:
                 categories_data = cur.fetchall()
                 categories = []
                 
-                # Category mappings
+                # Sử dụng một mapping cho các danh mục phổ biến để có slug và icon đẹp hơn
                 category_mapping = {
                     'Fiction': {'slug': 'van-hoc', 'name': 'Văn học', 'icon': '📖'},
                     'Science': {'slug': 'khoa-hoc-vien-tuong', 'name': 'Khoa học - Viễn tưởng', 'icon': '🔬'},
@@ -275,19 +276,30 @@ class BookService:
                     'Children': {'slug': 'thieu-nhi', 'name': 'Thiếu nhi', 'icon': '🧸'}
                 }
                 
+                # Xử lý tất cả categories từ database, không chỉ những cái trong mapping
                 for cat_data in categories_data:
                     category_name = cat_data[0]
                     book_count = cat_data[1]
                     
+                    # Tạo slug tự động cho các category không có trong mapping
+                    slug = category_name.lower().replace(' ', '-').replace('&', 'and')
+                    name = category_name
+                    icon = '📚'  # Icon mặc định
+                    
+                    # Sử dụng thông tin từ mapping nếu có
                     if category_name in category_mapping:
                         cat_info = category_mapping[category_name]
-                        categories.append({
-                            'slug': cat_info['slug'],
-                            'name': cat_info['name'],
-                            'icon': cat_info['icon'],
-                            'book_count': book_count,
-                            'original_name': category_name
-                        })
+                        slug = cat_info['slug']
+                        name = cat_info['name']
+                        icon = cat_info['icon']
+                    
+                    categories.append({
+                        'slug': slug,
+                        'name': name,
+                        'icon': icon,
+                        'book_count': book_count,
+                        'original_name': category_name
+                    })
                 
                 return {
                     'success': True,
@@ -506,28 +518,27 @@ class BookService:
                 count_query = "SELECT COUNT(*) FROM books"
                 query = """
                     SELECT 
-                        isbn13, isbn10, title, authors, publisher, 
-                        publication_date, language, page_count, categories,
+                        isbn13, isbn10, title, authors, categories,
                         average_rating, ratings_count, description, thumbnail,
-                        price, currency, buy_link
+                        published_year, num_pages, title_and_subtitle, tagged_description,
+                        simple_categories
                     FROM books
                 """
                 
                 # Add search condition if provided
                 params = []
                 where_clause = ""
-                if search:
+                if search and search.strip():  # Only apply search if it's not empty
                     where_clause = """
                         WHERE 
                             title ILIKE %s OR 
                             authors ILIKE %s OR 
-                            publisher ILIKE %s OR
                             isbn13 LIKE %s OR
                             isbn10 LIKE %s OR
                             categories ILIKE %s
                     """
                     search_param = f"%{search}%"
-                    params = [search_param, search_param, search_param, search_param, search_param, search_param]
+                    params = [search_param, search_param, search_param, search_param, search_param]
                     count_query += " " + where_clause
                 
                 # Get total count
@@ -550,18 +561,16 @@ class BookService:
                         "isbn10": row[1],
                         "title": row[2],
                         "authors": row[3],
-                        "publisher": row[4],
-                        "publication_date": row[5].isoformat() if isinstance(row[5], datetime) else row[5],
-                        "language": row[6],
-                        "page_count": row[7],
-                        "categories": row[8],
-                        "average_rating": float(row[9]) if row[9] is not None else None,
-                        "ratings_count": row[10],
-                        "description": row[11],
-                        "thumbnail": row[12],
-                        "price": float(row[13]) if row[13] is not None else None,
-                        "currency": row[14],
-                        "buy_link": row[15]
+                        "categories": row[4],
+                        "average_rating": float(row[5]) if row[5] is not None else None,
+                        "ratings_count": row[6],
+                        "description": row[7],
+                        "thumbnail": row[8],
+                        "published_year": row[9],
+                        "num_pages": row[10],
+                        "title_and_subtitle": row[11],
+                        "tagged_description": row[12],
+                        "simple_categories": row[13]
                     })
             
             return {
@@ -646,15 +655,31 @@ class BookService:
                 if cur.fetchone():
                     return {"success": False, "error": "Book with this ISBN13 already exists"}
                 
-                # Extract fields from book_data
+                # Validate that mandatory fields are present
+                required_fields = ["isbn13", "title"]
+                for field in required_fields:
+                    if field not in book_data or not book_data[field]:
+                        return {"success": False, "error": f"Missing required field: {field}"}
+                
+                # Map input fields to database fields, checking for valid column names
+                valid_columns = [
+                    "isbn13", "isbn10", "title", "title_and_subtitle", "authors", 
+                    "categories", "simple_categories", "thumbnail", "description", 
+                    "tagged_description", "published_year", "average_rating", 
+                    "num_pages", "ratings_count", "anger", "disgust", "fear", 
+                    "joy", "sadness", "surprise", "neutral"
+                ]
+                
+                # Extract valid fields from book_data
                 fields = []
                 placeholders = []
                 values = []
                 
                 for key, value in book_data.items():
-                    fields.append(key)
-                    placeholders.append("%s")
-                    values.append(value)
+                    if key in valid_columns:
+                        fields.append(key)
+                        placeholders.append("%s")
+                        values.append(value)
                 
                 # Build and execute the insert query
                 query = f"INSERT INTO books ({', '.join(fields)}) VALUES ({', '.join(placeholders)})"
@@ -836,7 +861,7 @@ class BookService:
 
     async def get_personalized_recommendations(self, user_id: Optional[str] = None, limit: int = 12) -> Dict[str, Any]:
         """Get personalized recommendations for home page."""
-        # For now, return trending books as fallback
+        # For now, return trending books as fallback (note)
         # In the future, this can be enhanced with user behavior analysis
         return await self.get_trending_books(page=1, limit=limit, sort_by="rating")
 

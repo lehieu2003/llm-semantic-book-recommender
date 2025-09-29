@@ -26,27 +26,7 @@ async def get_all_users(
     
     return result
 
-@router.put("/users/{user_id}/role", response_model=Dict)
-async def update_user_role(
-    user_id: UUID = Path(..., description="User ID"),
-    role_data: dict = Body(..., example={"role": "admin"}),
-    admin_user: dict = Depends(get_admin_user),
-    user_service: UserService = Depends(get_user_service)
-):
-    """
-    Update user role (admin only).
-    """
-    new_role = role_data.get("role")
-    
-    if new_role not in ["user", "admin"]:
-        raise HTTPException(status_code=400, detail="Invalid role specified")
-    
-    result = await user_service.update_user_role(str(user_id), new_role)
-    
-    if not result.get("success"):
-        raise HTTPException(status_code=500, detail=result.get("error", "Failed to update user role"))
-    
-    return result
+# Endpoint removed as user role can now be updated via the main user update endpoint
 
 @router.post("/users", response_model=Dict)
 async def create_user(
@@ -98,15 +78,23 @@ async def update_user(
     """
     Update user information (admin only).
     """
-    update_data = {
-        "username": user_data.username,
-        "email": user_data.email,
-        "full_name": user_data.full_name,
-        "role": user_data.role if hasattr(user_data, "role") else None
-    }
+    update_data = {}
     
-    # Remove None values
-    update_data = {k: v for k, v in update_data.items() if v is not None}
+    # Only include fields that are present in the UserUpdate model
+    # AND are not None AND are not empty strings
+    if hasattr(user_data, "username") and user_data.username is not None and user_data.username != "":
+        update_data["username"] = user_data.username
+    if hasattr(user_data, "email") and user_data.email is not None and user_data.email != "":
+        update_data["email"] = user_data.email
+    if hasattr(user_data, "full_name") and user_data.full_name is not None and user_data.full_name != "":
+        update_data["full_name"] = user_data.full_name
+    if hasattr(user_data, "role") and user_data.role is not None and user_data.role != "":
+        # Validate role
+        if user_data.role not in ["user", "admin"]:
+            raise HTTPException(status_code=400, detail="Invalid role specified")
+        update_data["role"] = user_data.role
+    if hasattr(user_data, "avatar_url") and user_data.avatar_url is not None and user_data.avatar_url != "":
+        update_data["avatar_url"] = user_data.avatar_url
     
     result = await user_service.admin_update_user(str(user_id), **update_data)
     

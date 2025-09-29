@@ -3,24 +3,27 @@ from typing import List, Optional, Dict, Any
 
 class Book(BaseModel):
     """
-    Schema for a book.
+    Basic schema for a book.
     """
-    id: int
+    isbn13: str
     title: str
-    author: str
+    authors: Optional[str] = ""  # Changed from required to optional with empty string default
     description: Optional[str] = None
-    categories: Optional[List[str]] = None
-    rating: Optional[float] = None
-    image_url: Optional[str] = None
+    categories: Optional[str] = None
+    average_rating: Optional[float] = None
+    thumbnail: Optional[str] = None
 
 class BookDetailed(BaseModel):
     """
     Enhanced schema for a book with more details.
     """
     isbn13: str
+    isbn10: Optional[str] = None
     title: str
-    authors: str
+    title_and_subtitle: Optional[str] = None
+    authors: Optional[str] = ""  # Changed from required to optional with empty string default
     description: Optional[str] = None
+    tagged_description: Optional[str] = None
     thumbnail: Optional[str] = None
     average_rating: Optional[float] = None
     ratings_count: Optional[int] = None
@@ -28,16 +31,21 @@ class BookDetailed(BaseModel):
     published_year: Optional[int] = None
     categories: Optional[str] = None
     simple_categories: Optional[str] = None
+    # Emotion fields
+    emotions: Optional[Dict[str, float]] = None
 
 class BookSearchResult(BaseModel):
     """
     Schema for book search results.
     """
     isbn13: str
+    isbn10: Optional[str] = None
     title: str
-    authors: str
+    title_and_subtitle: Optional[str] = None
+    authors: Optional[str] = ""  # Changed from required to optional with empty string default
     description: Optional[str] = None
-    image_url: Optional[str] = None
+    image_url: Optional[str] = None  # Maps to thumbnail in response
+    thumbnail: Optional[str] = None
     average_rating: Optional[float] = None
     ratings_count: Optional[int] = None
     num_pages: Optional[int] = None
@@ -50,18 +58,16 @@ class BookBase(BaseModel):
     """Base Book schema with common attributes."""
     title: str
     authors: str
-    publisher: Optional[str] = None
-    publication_date: Optional[str] = None
-    language: Optional[str] = None
-    page_count: Optional[int] = None
+    title_and_subtitle: Optional[str] = None
     categories: Optional[str] = None
+    simple_categories: Optional[str] = None
+    description: Optional[str] = None
+    tagged_description: Optional[str] = None
+    thumbnail: Optional[str] = None
+    published_year: Optional[int] = None
+    num_pages: Optional[int] = None
     average_rating: Optional[float] = None
     ratings_count: Optional[int] = None
-    description: Optional[str] = None
-    thumbnail: Optional[str] = None
-    price: Optional[float] = None
-    currency: Optional[str] = None
-    buy_link: Optional[str] = None
 
 class BookCreate(BookBase):
     """Schema for creating a new book."""
@@ -72,19 +78,25 @@ class BookUpdate(BaseModel):
     """Schema for updating an existing book."""
     title: Optional[str] = None
     authors: Optional[str] = None
-    publisher: Optional[str] = None
-    publication_date: Optional[str] = None
-    language: Optional[str] = None
-    page_count: Optional[int] = None
+    title_and_subtitle: Optional[str] = None
     categories: Optional[str] = None
+    simple_categories: Optional[str] = None
+    description: Optional[str] = None
+    tagged_description: Optional[str] = None
+    thumbnail: Optional[str] = None
+    published_year: Optional[int] = None
+    num_pages: Optional[int] = None
     average_rating: Optional[float] = None
     ratings_count: Optional[int] = None
-    description: Optional[str] = None
-    thumbnail: Optional[str] = None
-    price: Optional[float] = None
-    currency: Optional[str] = None
-    buy_link: Optional[str] = None
     isbn10: Optional[str] = Field(None, min_length=10, max_length=10)
+    # Emotion fields
+    anger: Optional[float] = None
+    disgust: Optional[float] = None
+    fear: Optional[float] = None
+    joy: Optional[float] = None
+    sadness: Optional[float] = None
+    surprise: Optional[float] = None
+    neutral: Optional[float] = None
 
 class BookSearchResponse(BaseModel):
     """
