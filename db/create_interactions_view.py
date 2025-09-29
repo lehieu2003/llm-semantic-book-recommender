@@ -37,6 +37,27 @@ def create_user_item_interactions_view():
     
     try:
         with conn.cursor() as cur:
+            # Kiểm tra cấu trúc bảng bookshelf để xác định các cột có sẵn
+            cur.execute("""
+                SELECT column_name 
+                FROM information_schema.columns 
+                WHERE table_name = 'bookshelf'
+            """)
+            bookshelf_columns = [row[0] for row in cur.fetchall()]
+            print(f"ℹ️ Bookshelf columns: {bookshelf_columns}")
+            
+            # Xác định các cột thời gian dựa trên cấu trúc bảng
+            has_created_at = 'created_at' in bookshelf_columns
+            has_updated_at = 'updated_at' in bookshelf_columns
+            
+            if not has_created_at or not has_updated_at:
+                print("⚠️ Missing timestamp columns in bookshelf table, using NOW() instead")
+            
+            # Xây dựng phần interaction_date và last_interaction
+            interaction_date = "b.created_at" if has_created_at else "NOW()"
+            last_interaction = "b.updated_at" if has_updated_at else "NOW()"
+            days_since = f"EXTRACT(EPOCH FROM (NOW() - {last_interaction}))/86400" 
+            
             # Kiểm tra xem view đã tồn tại chưa
             cur.execute("SELECT to_regclass('public.user_item_interactions')")
             view_exists = cur.fetchone()[0]
@@ -44,8 +65,9 @@ def create_user_item_interactions_view():
             if view_exists:
                 print("ℹ️ Dropping existing view")
                 cur.execute("DROP VIEW user_item_interactions")
-                
-            cur.execute("""
+            
+            # Xây dựng và thực thi truy vấn SQL
+            query = f"""
                 CREATE VIEW user_item_interactions AS
                 SELECT 
                     b.user_id, 
@@ -61,9 +83,9 @@ def create_user_item_interactions_view():
                     b.date_started,
                     b.status,
                     'bookshelf' as source,
-                    b.created_at as interaction_date,
-                    b.updated_at as last_interaction,
-                    EXTRACT(EPOCH FROM (NOW() - b.updated_at))/86400 as days_since_interaction
+                    {interaction_date} as interaction_date,
+                    {last_interaction} as last_interaction,
+                    {days_since} as days_since_interaction
                 FROM bookshelf b
                 
                 UNION ALL
@@ -81,7 +103,10 @@ def create_user_item_interactions_view():
                     f.updated_at as last_interaction,
                     EXTRACT(EPOCH FROM (NOW() - f.updated_at))/86400 as days_since_interaction
                 FROM favorites f;
-            """)
+            """
+            
+            print(f"Executing view creation query...")
+            cur.execute(query)
             
             conn.commit()
             print("✅ User-Item Interactions view created successfully")

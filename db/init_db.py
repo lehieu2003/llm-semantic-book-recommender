@@ -1,7 +1,8 @@
 import psycopg
 import os
 from dotenv import load_dotenv
-import pandas as pd # Sử dụng pandas để đọc và hợp nhất CSV hiệu quả hơn
+import pandas as pd
+import setup_recommendation_system
 
 # Tải biến môi trường
 load_dotenv()
@@ -281,3 +282,13 @@ if __name__ == "__main__":
         batch_insert_all_data(merged_book_list)
     else:
         print("Không có dữ liệu để insert sau khi hợp nhất.")
+        
+    # Setup recommendation system tables (optional)
+    try:
+        print("\nSetting up recommendation system tables...")
+        setup_recommendation_system.setup_recommendation_tables()
+    except ImportError:
+        print("\nSkipping recommendation system setup. Run setup_recommendation_system.py separately.")
+    except Exception as e:
+        print(f"\nError setting up recommendation system: {e}")
+        print("Run setup_recommendation_system.py separately to complete setup.")

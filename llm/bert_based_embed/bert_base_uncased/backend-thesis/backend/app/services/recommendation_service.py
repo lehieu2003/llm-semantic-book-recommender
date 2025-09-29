@@ -295,6 +295,33 @@ class RecommendationService:
     def get_db_conn(self):
         """Get database connection."""
         return get_db_connection()
+        
+    async def get_sync_db_conn(self):
+        """Get synchronous database connection for compatibility with existing code."""
+        # Create a regular synchronous connection for methods that use cursor()
+        try:
+            import os
+            import psycopg
+            from psycopg.rows import dict_row
+            
+            host = os.getenv('DB_HOST')
+            database = os.getenv('DB_NAME')
+            user = os.getenv('DB_USER')
+            password = os.getenv('DB_PASS')
+            port = os.getenv('DB_PORT', 5432)
+            
+            conn = psycopg.connect(
+                host=host,
+                dbname=database,
+                user=user,
+                password=password,
+                port=port,
+                row_factory=dict_row
+            )
+            return conn
+        except Exception as e:
+            logger.error(f"Error creating synchronous database connection: {e}")
+            return None
     
     async def get_content_based_recommendations(self, isbn13: str, limit: int = 10, threshold: float = 0.3) -> Dict:
         """
@@ -313,7 +340,7 @@ class RecommendationService:
             await self._init_services()
             
             # Get book details by ISBN
-            conn = self.get_db_conn()
+            conn = await self.get_sync_db_conn()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -376,7 +403,8 @@ class RecommendationService:
                         "similar_books": similar_books
                     }
             finally:
-                conn.close()
+                if conn:
+                    conn.close()
                 
         except Exception as e:
             logger.error(f"Error in content-based recommendation: {e}", exc_info=True)
@@ -394,9 +422,9 @@ class RecommendationService:
             Dict chứa kết quả gợi ý sách từ CF
         """
         try:
-            conn = self.get_db_conn()
+            conn = await self.get_sync_db_conn()
             if not conn:
-                return {"success": False, "error": "Database connection failed"}
+                return {"success": False, "error": "Could not establish database connection"}
             
             try:
                 with conn.cursor() as cur:
@@ -525,7 +553,8 @@ class RecommendationService:
                         "similar_books": collaborative_books
                     }
             finally:
-                conn.close()
+                if conn:
+                    conn.close()
                 
         except Exception as e:
             logger.error(f"Error in collaborative recommendation: {e}", exc_info=True)
@@ -542,7 +571,7 @@ class RecommendationService:
             Dict chứa emotion profile của người dùng
         """
         try:
-            conn = self.get_db_conn()
+            conn = self.get_sync_db_conn()
             if not conn:
                 return None
             
@@ -805,7 +834,7 @@ class RecommendationService:
             Dict chứa trọng số cho content-based và collaborative
         """
         try:
-            conn = self.get_db_conn()
+            conn = self.get_sync_db_conn()
             if not conn:
                 return {"content": 0.7, "collaborative": 0.3}  # Default weights
             
@@ -851,7 +880,7 @@ class RecommendationService:
             Dict with personalized recommendations
         """
         try:
-            conn = self.get_db_conn()
+            conn = self.get_sync_db_conn()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             

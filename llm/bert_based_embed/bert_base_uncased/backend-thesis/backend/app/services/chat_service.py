@@ -1,4 +1,5 @@
 import json
+import litellm
 import psycopg
 import httpx
 import re
@@ -14,7 +15,7 @@ from difflib import SequenceMatcher
 
 logger = logging.getLogger(__name__)
 
-# _turn_on_debug()
+litellm._turn_on_debug()
 
 class ChatService:
     """
@@ -530,9 +531,49 @@ class ChatService:
         if not conn:
             return None
         
+        # Check if message is a short confirmation/affirmation
+        message_lower = user_message.lower().strip()
+        is_confirmation = message_lower in ["có", "yes", "y", "đúng", "đúng vậy", "chính xác", "ok", "ừ", "oke", "okay"]
+        is_negation = message_lower in ["không", "no", "n", "không phải", "sai", "chưa"]
+        
         try:
             with conn.cursor() as cur:
-                # Get recent user messages
+                # First check if this is a response to a question from the bot
+                if is_confirmation or is_negation:
+                    # Get the last bot message to see if it contains a question
+                    cur.execute("""
+                        SELECT message_content, intent_data
+                        FROM chat_messages_bert_base
+                        WHERE session_id = %s
+                          AND message_type = 'assistant'
+                          AND created_at = (
+                            SELECT MAX(created_at)
+                            FROM chat_messages_bert_base
+                            WHERE session_id = %s
+                              AND message_type = 'assistant'
+                          )
+                    """, (session_id, session_id))
+                    
+                    last_bot_message = cur.fetchone()
+                    if last_bot_message:
+                        bot_content = last_bot_message[0]
+                        bot_metadata = last_bot_message[1]
+                        
+                        # Check if the last bot message ended with a question
+                        has_question = any(marker in bot_content.lower() for marker in [
+                            "?", "bạn có muốn", "bạn muốn", "có muốn", "bạn có cần", "bạn cần"
+                        ])
+                        
+                        if has_question:
+                            return {
+                                "is_confirmation_response": True,
+                                "confirmed": is_confirmation,
+                                "rejected": is_negation,
+                                "last_bot_message": bot_content,
+                                "last_bot_metadata": bot_metadata
+                            }
+                
+                # Regular similar query check
                 cur.execute("""
                     SELECT 
                         m1.message_content,
@@ -963,7 +1004,7 @@ class ChatService:
         logger.info(f"🔄 Processing chat message for session {session_id}")
         
         try:
-            # Check for duplicate query first
+            # Check for duplicate query first or confirmation responses
             duplicate_check = await self._check_similar_queries(
                 session_id=session_id, 
                 user_message=user_message,
@@ -971,15 +1012,127 @@ class ChatService:
                 window_minutes=5
             )
             
-            if duplicate_check and duplicate_check.get("duplicate_found"):
-                logger.info(f"🔄 Duplicate query detected for session {session_id}")
+            # Save user message first (we'll always want to save this)
+            user_msg_result = await self.save_chat_message(
+                session_id=session_id,
+                role="user",
+                content=user_message
+            )
+            
+            # Handle confirmation response ("có", "không", etc.)
+            if duplicate_check and duplicate_check.get("is_confirmation_response"):
+                logger.info(f"🔄 Confirmation response detected for session {session_id}")
                 
-                # Save user message
-                user_msg_result = await self.save_chat_message(
-                    session_id=session_id,
-                    role="user",
-                    content=user_message
-                )
+                # Handle "yes" response to a question
+                if duplicate_check.get("confirmed"):
+                    # Parse the last bot message to understand what action to take
+                    last_bot_message = duplicate_check.get("last_bot_message", "")
+                    
+                    # Extract action from the question - the pattern we're looking for
+                    # e.g. "Bạn có muốn tôi tìm kiếm X không?"
+                    action_match = re.search(r"có muốn tôi (.*?)\s(?:không|ko|k|chứ)", last_bot_message.lower())
+                    search_match = re.search(r"tìm(?:\s+kiếm)?\s+(?:.*?)?([\w\s]+)(?:\s+không|\s+ko|\s+k|$|chứ|\?)", last_bot_message.lower())
+                    
+                    if search_match or action_match:
+                        # Extract search target
+                        search_target = None
+                        if action_match:
+                            action_text = action_match.group(1)
+                            search_target = re.search(r"(?:tìm|kiếm)\s+(?:.*?)?([\w\s]+)(?:$|\s+cho)", action_text)
+                            if search_target:
+                                search_target = search_target.group(1).strip()
+                        elif search_match:
+                            search_target = search_match.group(1).strip()
+                        
+                        if search_target:
+                            # Create a more specific search query
+                            enhanced_search = f"Tìm kiếm chính xác: {search_target} (phiên bản chính thức)"
+                            
+                            # Generate a new response using this search
+                            logger.info(f"� Performing follow-up search for: {enhanced_search}")
+                            
+                            # Generate bot response for this follow-up search
+                            follow_up_result = await self._generate_bot_response(
+                                session_id, 
+                                override_last_user_message=enhanced_search,
+                                is_follow_up=True
+                            )
+                            
+                            if follow_up_result.get("success"):
+                                bot_msg_result = await self.save_chat_message(
+                                    session_id=session_id,
+                                    role="assistant",
+                                    content=follow_up_result["response"],
+                                    metadata={
+                                        "follow_up_action": True,
+                                        "original_query": user_message,
+                                        "enhanced_query": enhanced_search,
+                                        "context_books": follow_up_result.get("context_books", []),
+                                        "search_query": follow_up_result.get("search_query"),
+                                        "sources": follow_up_result.get("sources", [])
+                                    }
+                                )
+                                
+                                return {
+                                    "success": True,
+                                    "user_message": user_msg_result["message"],
+                                    "bot_message": bot_msg_result["message"],
+                                    "context": {
+                                        "follow_up_action": True,
+                                        "books_used": follow_up_result.get("context_books", []),
+                                        "search_query": follow_up_result.get("search_query"),
+                                        "sources": follow_up_result.get("sources", []),
+                                        "rag_enabled": use_rag
+                                    }
+                                }
+                    
+                    # Default handling for "yes" if no specific action was identified
+                    bot_response = "Tôi hiểu bạn đã xác nhận, nhưng tôi không chắc phải thực hiện hành động cụ thể nào. Bạn có thể cho tôi biết thêm chi tiết về những gì bạn đang tìm kiếm không?"
+                    bot_msg_result = await self.save_chat_message(
+                        session_id=session_id,
+                        role="assistant",
+                        content=bot_response,
+                        metadata={
+                            "confirmation_handled": True,
+                            "action_identified": False
+                        }
+                    )
+                    
+                    return {
+                        "success": True,
+                        "user_message": user_msg_result["message"],
+                        "bot_message": bot_msg_result["message"],
+                        "context": {
+                            "confirmation_handled": True,
+                            "rag_enabled": use_rag
+                        }
+                    }
+                    
+                # Handle "no" response 
+                elif duplicate_check.get("rejected"):
+                    bot_response = "Hiểu rồi. Bạn cần tôi giúp gì thêm không?"
+                    bot_msg_result = await self.save_chat_message(
+                        session_id=session_id,
+                        role="assistant",
+                        content=bot_response,
+                        metadata={
+                            "rejection_handled": True
+                        }
+                    )
+                    
+                    return {
+                        "success": True,
+                        "user_message": user_msg_result["message"],
+                        "bot_message": bot_msg_result["message"],
+                        "context": {
+                            "rejection_handled": True,
+                            "rag_enabled": use_rag
+                        }
+                    }
+            
+            # Handle duplicate query detection
+            elif duplicate_check and duplicate_check.get("duplicate_found"):
+                logger.info(f"🔄 Duplicate query detected for session {session_id}")
                 
                 # Use cached response with note
                 cached_response = duplicate_check["cached_response"]
@@ -1070,9 +1223,17 @@ class ChatService:
             logger.error(f"❌ Error processing chat message with RAG: {e}")
             return {"success": False, "error": str(e)}
         
-    async def _generate_bot_response(self, session_id: str) -> Dict[str, Any]:
+    async def _generate_bot_response(self, session_id: str, override_last_user_message: str = None, is_follow_up: bool = False) -> Dict[str, Any]:
         """
         Generate a response using the conversation context, query classification, and LLM.
+        
+        Args:
+            session_id: The chat session ID
+            override_last_user_message: Optional message to use instead of the last user message
+            is_follow_up: Whether this is a follow-up action to a previous query
+            
+        Returns:
+            Response data dictionary
         """
         print(f"🔍 DEBUG - Starting _generate_bot_response for session: {session_id}")
         logger.info(f"🔍 Starting bot response generation for session: {session_id}")
@@ -1114,8 +1275,13 @@ class ChatService:
                     print("🔍 DEBUG ERROR - No messages found")
                     return {"success": False, "error": "Message not found"}
                 
-                # Get the latest user message
-                latest_user_message = next((msg[1] for msg in reversed(messages) if msg[0] == "user"), None)
+                # Get the latest user message or use override message if provided
+                if override_last_user_message:
+                    latest_user_message = override_last_user_message
+                    print(f"🔍 DEBUG - Using override message: {latest_user_message}")
+                else:
+                    latest_user_message = next((msg[1] for msg in reversed(messages) if msg[0] == "user"), None)
+                    
                 if not latest_user_message:
                     return {"success": False, "error": "No user message found"}
                 
@@ -1585,6 +1751,12 @@ Rules:
                         elif function_name == "hybrid_search_books":
                             result_search_query = semantic_query  # From hybrid search
                         
+                        # For follow-up actions, modify the response
+                        if is_follow_up:
+                            # Prepend a context message if this is a follow-up action
+                            context_msg = "Dựa trên xác nhận của bạn, đây là kết quả tìm kiếm cụ thể hơn:\n\n"
+                            response_content = context_msg + response_content
+                        
                         return {
                             "success": True,
                             "response": response_content,
@@ -1594,10 +1766,16 @@ Rules:
                             "fallback_used": fallback_used,
                             "sources": sources,
                             "max_local_similarity": max_similarity,
-                            "filters_applied": filters if function_name == "hybrid_search_books" else None
+                            "filters_applied": filters if function_name == "hybrid_search_books" else None,
+                            "is_follow_up": is_follow_up
                         }
                 # No tool call was made - likely a conversation or greeting
                 response_content = response.choices[0].message.content if (hasattr(response, 'choices') and len(response.choices) > 0 and response.choices[0].message.content) else "Xin lỗi, tôi không thể tạo phản hồi lúc này."
+                
+                if is_follow_up:
+                    # Prepend a context message if this is a follow-up action
+                    context_msg = "Dựa trên xác nhận của bạn, tôi hiểu rằng bạn muốn thông tin chi tiết hơn:\n\n"
+                    response_content = context_msg + response_content
                 
                 return {
                     "success": True,
@@ -1605,7 +1783,8 @@ Rules:
                     "context_books": [],
                     "query_type": query_type,  # Include the classified query type
                     "search_query": None,
-                    "filters_applied": None
+                    "filters_applied": None,
+                    "is_follow_up": is_follow_up
                 }
         except Exception as e:
             print(f"🔍 DEBUG ERROR - Exception in _generate_bot_response: {type(e).__name__}: {e}")
