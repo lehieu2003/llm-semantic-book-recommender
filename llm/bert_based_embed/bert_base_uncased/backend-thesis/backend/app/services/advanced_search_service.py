@@ -38,6 +38,134 @@ class AdvancedSearchService:
         except Exception as e:
             logger.error(f"❌ Error connecting to DB: {e}")
             return None
+            
+    async def hybrid_search(
+        self, 
+        semantic_query: str,
+        filters: Dict[str, Any] = None,
+        sort_by: str = "relevance",
+        limit: int = 10
+    ) -> Dict[str, Any]:
+        """
+        Hybrid search combining semantic similarity with structured filters.
+        
+        Args:
+            semantic_query: The semantic search terms
+            filters: Dictionary of structured filters:
+                - author: Author name filter
+                - year_min: Minimum publication year
+                - year_max: Maximum publication year
+                - genre: Genre or category
+                - min_pages: Minimum page count
+                - max_pages: Maximum page count
+                - language: Book language
+            sort_by: How to sort results (relevance, year, rating, popularity)
+            limit: Maximum number of results to return
+            
+        Returns:
+            Dictionary with books and search metadata
+        """
+        filters = filters or {}
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            start_time = time.time()
+            
+            # Get embedding for semantic search
+            query_embedding = await self.embedding_service.get_embedding(semantic_query)
+            if not query_embedding:
+                return {"success": False, "error": "Failed to generate query embedding"}
+            
+            # Start building the query
+            query = """
+            SELECT 
+                b.*,
+                1 - (e.embedding <=> %s::vector) as similarity_score
+            FROM books b
+            JOIN book_embeddings_v2 e ON b.isbn13 = e.isbn13
+            WHERE 1=1
+            """
+            
+            params = [query_embedding]
+            
+            # Add filters
+            if filters.get("author"):
+                query += " AND b.authors ILIKE %s"
+                params.append(f"%{filters['author']}%")
+                
+            if filters.get("year_min"):
+                query += " AND b.published_year >= %s"
+                params.append(int(filters["year_min"]))
+                
+            if filters.get("year_max"):
+                query += " AND b.published_year <= %s"
+                params.append(int(filters["year_max"]))
+            
+            if filters.get("genre"):
+                query += " AND (b.categories ILIKE %s OR b.simple_categories ILIKE %s)"
+                params.append(f"%{filters['genre']}%")
+                params.append(f"%{filters['genre']}%")
+                
+            if filters.get("min_pages"):
+                query += " AND CAST(b.page_count AS INTEGER) >= %s"
+                params.append(int(filters["min_pages"]))
+                
+            if filters.get("max_pages"):
+                query += " AND CAST(b.page_count AS INTEGER) <= %s"
+                params.append(int(filters["max_pages"]))
+                
+            if filters.get("language"):
+                query += " AND b.language_code = %s"
+                params.append(filters["language"])
+            
+            # Add sorting
+            if sort_by == "year":
+                query += " ORDER BY b.published_year DESC, similarity_score DESC"
+            elif sort_by == "rating":
+                query += " ORDER BY b.average_rating DESC, similarity_score DESC"
+            elif sort_by == "popularity":
+                query += " ORDER BY b.ratings_count DESC, similarity_score DESC"
+            else:  # Default to relevance
+                query += " ORDER BY similarity_score DESC"
+            
+            query += f" LIMIT {limit}"
+            
+            # Execute query
+            with conn.cursor() as cur:
+                cur.execute(query, params)
+                results = cur.fetchall()
+                
+                # Get column names
+                column_names = [desc[0] for desc in cur.description]
+                similarity_score_index = column_names.index('similarity_score')
+                
+            # Process results
+            books = []
+            for book in results:
+                book_dict = {}
+                for i, col in enumerate(column_names):
+                    if i < len(book):
+                        book_dict[col] = book[i]
+                books.append(book_dict)
+                
+            execution_time = time.time() - start_time
+            
+            return {
+                "success": True,
+                "books": books,
+                "total_results": len(books),
+                "search_type": "hybrid",
+                "execution_time": execution_time,
+                "filters_applied": filters
+            }
+                
+        except Exception as e:
+            logger.error(f"Hybrid search error: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
     
     async def semantic_search(
         self, 

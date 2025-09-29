@@ -1,0 +1,329 @@
+from fastapi import APIRouter, Depends, Query, HTTPException, Path
+from typing import Optional, List
+from app.schemas.recommendation import (
+    ContentBasedResponse,
+    CollaborativeResponse,
+    HybridRecommendationResponse,
+    BookRecommendationItem
+)
+from app.services.content_based_service import ContentBasedFilteringService, get_content_based_service
+from app.services.collaborative_service import CollaborativeFilteringService, get_collaborative_service
+from app.services.hybrid_recommendation_service import HybridRecommendationService, get_hybrid_recommendation_service
+from app.api.dependencies import get_current_user
+from app.schemas.user import User
+from uuid import UUID
+
+router = APIRouter()
+
+@router.get("/content-based/book/{isbn13}", response_model=ContentBasedResponse)
+async def get_content_based_recommendations(
+    isbn13: str = Path(..., description="The ISBN13 of the book"),
+    limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
+    author_weight: float = Query(1.0, ge=0, le=5, description="Weight for author similarity"),
+    category_weight: float = Query(2.0, ge=0, le=5, description="Weight for category similarity"),
+    emotion_weight: float = Query(3.0, ge=0, le=5, description="Weight for emotional content similarity"),
+    content_service: ContentBasedFilteringService = Depends(get_content_based_service)
+):
+    """
+    Get content-based book recommendations similar to a specific book.
+    """
+    # Get book details
+    similar_books = await content_service.get_similar_books(
+        isbn13=isbn13,
+        limit=limit,
+        author_weight=author_weight,
+        category_weight=category_weight,
+        emotion_weight=emotion_weight
+    )
+    
+    if not similar_books:
+        return ContentBasedResponse(
+            success=False,
+            error="No recommendations found or book does not exist",
+            similar_books=[]
+        )
+    
+    # Convert to BookRecommendationItem list
+    recommendation_items = []
+    for book in similar_books:
+        recommendation_items.append(BookRecommendationItem(
+            isbn13=book['isbn13'],
+            title=book['title'],
+            author=book['authors'],
+            image_url=book['thumbnail'],
+            similarity_score=book['similarity'],
+            source="content-based",
+            is_content_based=True,
+            feature_scores=book.get('feature_scores', {})
+        ))
+    
+    return ContentBasedResponse(
+        success=True,
+        similar_books=recommendation_items
+    )
+
+@router.get("/content-based/user", response_model=ContentBasedResponse)
+async def get_content_based_user_recommendations(
+    limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
+    author_weight: float = Query(1.0, ge=0, le=5, description="Weight for author similarity"),
+    category_weight: float = Query(2.0, ge=0, le=5, description="Weight for category similarity"),
+    emotion_weight: float = Query(3.0, ge=0, le=5, description="Weight for emotional content similarity"),
+    content_service: ContentBasedFilteringService = Depends(get_content_based_service),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Get content-based book recommendations based on user's reading history.
+    """
+    # Get personalized recommendations
+    recommendations = await content_service.get_personalized_recommendations(
+        user_id=str(current_user.id),
+        limit=limit,
+        author_weight=author_weight,
+        category_weight=category_weight,
+        emotion_weight=emotion_weight
+    )
+    
+    if not recommendations:
+        return ContentBasedResponse(
+            success=False,
+            error="No recommendations found or insufficient user history",
+            similar_books=[]
+        )
+    
+    # Convert to BookRecommendationItem list
+    recommendation_items = []
+    for book in recommendations:
+        recommendation_items.append(BookRecommendationItem(
+            isbn13=book['isbn13'],
+            title=book['title'],
+            author=book['authors'],
+            image_url=book['thumbnail'],
+            similarity_score=book['similarity'],
+            source="content-based-user",
+            is_content_based=True,
+            feature_scores=book.get('feature_scores', {})
+        ))
+    
+    return ContentBasedResponse(
+        success=True,
+        similar_books=recommendation_items
+    )
+
+@router.get("/collaborative/item/{isbn13}", response_model=CollaborativeResponse)
+async def get_item_collaborative_recommendations(
+    isbn13: str = Path(..., description="The ISBN13 of the book"),
+    limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
+    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service)
+):
+    """
+    Get item-based collaborative filtering recommendations for a specific book.
+    """
+    # Get item-based recommendations
+    recommendations = await collaborative_service.get_item_based_recommendations(
+        isbn13=isbn13,
+        limit=limit
+    )
+    
+    if not recommendations:
+        return CollaborativeResponse(
+            success=False,
+            error="No recommendations found or book does not exist",
+            similar_books=[]
+        )
+    
+    # Convert to BookRecommendationItem list
+    recommendation_items = []
+    for book in recommendations:
+        recommendation_items.append(BookRecommendationItem(
+            isbn13=book['isbn13'],
+            title=book['title'],
+            author=book['authors'],
+            image_url=book['thumbnail'],
+            similarity_score=book['similarity'],
+            source="item-collaborative",
+            is_collaborative=True
+        ))
+    
+    return CollaborativeResponse(
+        success=True,
+        similar_books=recommendation_items
+    )
+
+@router.get("/collaborative/user", response_model=CollaborativeResponse)
+async def get_user_collaborative_recommendations(
+    limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
+    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Get user-based collaborative filtering recommendations.
+    """
+    # Get user-based recommendations
+    recommendations = await collaborative_service.get_user_based_recommendations(
+        user_id=str(current_user.id),
+        limit=limit
+    )
+    
+    if not recommendations:
+        return CollaborativeResponse(
+            success=False,
+            error="No recommendations found or insufficient user data",
+            similar_books=[]
+        )
+    
+    # Convert to BookRecommendationItem list
+    recommendation_items = []
+    for book in recommendations:
+        recommendation_items.append(BookRecommendationItem(
+            isbn13=book['isbn13'],
+            title=book['title'],
+            author=book['authors'],
+            image_url=book['thumbnail'],
+            similarity_score=book['similarity'],
+            source="user-collaborative",
+            is_collaborative=True
+        ))
+    
+    return CollaborativeResponse(
+        success=True,
+        similar_books=recommendation_items
+    )
+
+@router.get("/hybrid/book/{isbn13}", response_model=HybridRecommendationResponse)
+async def get_hybrid_book_recommendations(
+    isbn13: str = Path(..., description="The ISBN13 of the book"),
+    limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
+    content_weight: float = Query(1.0, ge=0, le=5, description="Weight for content-based recommendations"),
+    collaborative_weight: float = Query(1.0, ge=0, le=5, description="Weight for collaborative recommendations"),
+    emotion_weight: float = Query(0.5, ge=0, le=5, description="Weight for emotion-based matching"),
+    hybrid_service: HybridRecommendationService = Depends(get_hybrid_recommendation_service)
+):
+    """
+    Get hybrid recommendations for a specific book combining multiple approaches.
+    """
+    return await hybrid_service.get_hybrid_recommendations_for_book(
+        isbn13=isbn13,
+        limit=limit,
+        content_weight=content_weight,
+        collaborative_weight=collaborative_weight,
+        emotion_weight=emotion_weight
+    )
+
+@router.get("/hybrid/user", response_model=HybridRecommendationResponse)
+async def get_hybrid_user_recommendations(
+    limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
+    content_weight: float = Query(1.0, ge=0, le=5, description="Weight for content-based recommendations"),
+    collaborative_weight: float = Query(1.5, ge=0, le=5, description="Weight for collaborative recommendations"),
+    semantic_weight: float = Query(0.5, ge=0, le=5, description="Weight for semantic recommendations"),
+    hybrid_service: HybridRecommendationService = Depends(get_hybrid_recommendation_service),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Get personalized hybrid recommendations for the current user.
+    """
+    recommendations = await hybrid_service.get_personalized_hybrid_recommendations(
+        user_id=str(current_user.id),
+        limit=limit,
+        content_weight=content_weight,
+        collaborative_weight=collaborative_weight,
+        semantic_weight=semantic_weight
+    )
+    
+    if not recommendations:
+        return HybridRecommendationResponse(
+            success=False,
+            error="No recommendations found or insufficient user data",
+            similar_books=[]
+        )
+    
+    # Convert to BookRecommendationItem list
+    recommendation_items = []
+    for book in recommendations:
+        recommendation_items.append(BookRecommendationItem(
+            isbn13=book['isbn13'],
+            title=book['title'],
+            author=book['authors'],
+            image_url=book['thumbnail'],
+            similarity_score=book['similarity_score'],
+            source="hybrid-personalized",
+            content_score=book['content_score'],
+            collaborative_score=book['collaborative_score'],
+            is_content_based=book['content_score'] > 0,
+            is_collaborative=book['collaborative_score'] > 0
+        ))
+    
+    return HybridRecommendationResponse(
+        success=True,
+        similar_books=recommendation_items
+    )
+
+@router.get("/popular", response_model=CollaborativeResponse)
+async def get_popular_books(
+    limit: int = Query(10, ge=1, le=50, description="Number of popular books to return"),
+    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service)
+):
+    """
+    Get popular books based on user ratings.
+    """
+    popular_books = await collaborative_service.get_popular_books(limit=limit)
+    
+    if not popular_books:
+        return CollaborativeResponse(
+            success=False,
+            error="No popular books found",
+            similar_books=[]
+        )
+    
+    # Convert to BookRecommendationItem list
+    recommendation_items = []
+    for book in popular_books:
+        recommendation_items.append(BookRecommendationItem(
+            isbn13=book['isbn13'],
+            title=book['title'],
+            author=book['authors'],
+            image_url=book['thumbnail'],
+            rating=book['average_rating'],
+            similarity_score=book['average_rating'] / 5.0,  # Normalize to 0-1 range
+            source="popular"
+        ))
+    
+    return CollaborativeResponse(
+        success=True,
+        similar_books=recommendation_items
+    )
+
+@router.post("/rating/{isbn13}")
+async def add_book_rating(
+    isbn13: str = Path(..., description="The ISBN13 of the book to rate"),
+    rating: float = Query(..., ge=1, le=5, description="Rating value (1-5)"),
+    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Add or update a user's rating for a book.
+    """
+    success = await collaborative_service.add_user_rating(
+        user_id=str(current_user.id),
+        isbn13=isbn13,
+        rating=rating,
+        source="explicit"
+    )
+    
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to add rating")
+    
+    return {"message": "Rating added successfully"}
+
+@router.post("/sync-ratings")
+async def sync_implicit_ratings(
+    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service)
+):
+    """
+    Sync implicit ratings from user interactions (admin only).
+    """
+    success = await collaborative_service.sync_implicit_ratings()
+    
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to sync ratings")
+    
+    return {"message": "Ratings synced successfully"}

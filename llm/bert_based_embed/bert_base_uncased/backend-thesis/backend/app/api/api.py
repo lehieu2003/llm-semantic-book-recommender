@@ -13,6 +13,7 @@ from app.api.endpoints.admin_books import router as admin_books_router
 from app.api.endpoints.home import router as home_router
 from app.api.endpoints.search import router as search_router
 from app.api.endpoints.advanced_search import router as advanced_search_router
+from app.api.endpoints.advanced_recommendations import router as advanced_recommendations_router
 
 api_router = APIRouter()
 
@@ -20,6 +21,7 @@ api_router = APIRouter()
 api_router.include_router(health_router, tags=["health"])
 api_router.include_router(books_router, prefix="/books", tags=["books"])
 api_router.include_router(recommendations_router, prefix="/recommendations", tags=["recommendations"])
+api_router.include_router(advanced_recommendations_router, prefix="/advanced-recommendations", tags=["advanced-recommendations"])
 api_router.include_router(users_router, prefix="/users", tags=["users"])
 api_router.include_router(chats_router, prefix="/chats", tags=["chats"])
 api_router.include_router(bookshelves_router, prefix="/bookshelves", tags=["bookshelves"])

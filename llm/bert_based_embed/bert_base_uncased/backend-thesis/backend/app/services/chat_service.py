@@ -1,8 +1,9 @@
 import json
+import litellm
 import psycopg
 import httpx
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 import logging
 from litellm import completion, _turn_on_debug
@@ -14,7 +15,7 @@ from difflib import SequenceMatcher
 
 logger = logging.getLogger(__name__)
 
-# _turn_on_debug()
+litellm._turn_on_debug()
 
 class ChatService:
     """
@@ -163,13 +164,28 @@ class ChatService:
                 messages = []
                 
                 for message in messages_data:
-                    messages.append({
+                    message_data = {
                         "message_id": message[0],
                         "role": message[1],
                         "content": message[2],
                         "metadata": message[3],
                         "created_at": message[4]
-                    })
+                    }
+                    
+                    # If the message is from assistant and has metadata
+                    if message[1] == "assistant" and message[3]:
+                        # Add context information to make it consistent with the chat_with_rag response
+                        context = {
+                            "books_used": message[3].get("context_books", []),
+                            "search_query": message[3].get("search_query"),
+                            "fallback_used": message[3].get("fallback_used", False),
+                            "sources": message[3].get("sources", []),
+                            "max_local_similarity": message[3].get("max_local_similarity", 0),
+                            "rag_enabled": True
+                        }
+                        message_data["context"] = context
+                    
+                    messages.append(message_data)
                 
                 return {
                     "success": True,
@@ -254,7 +270,7 @@ class ChatService:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT message_type AS role, message_content AS content, created_at
+                    SELECT message_type AS role, message_content AS content, intent_data AS metadata, created_at
                     FROM chat_messages_bert_base
                     WHERE session_id = %s
                     ORDER BY created_at ASC
@@ -274,18 +290,40 @@ class ChatService:
                 response = completion(
                     model="gemini/gemini-2.0-flash", 
                     messages=payloadMessages)
+                
+                # Create metadata for the response
+                metadata = {
+                    "sources": [],
+                    "search_query": None,
+                    "context_books": [],
+                    "fallback_used": False,
+                    "max_local_similarity": 0
+                }
+                
+                # Save the message with metadata
+                saved_msg = await self.save_chat_message(
+                    session_id=session_id,
+                    role="assistant",
+                    content=response.choices[0].message.content,
+                    metadata=metadata
+                )
+                
+                # Format the response to match process_chat_message_with_rag
                 res_message = {
                     "role": "assistant",
                     "content": response.choices[0].message.content,
-                    "created_at": datetime.now()
+                    "created_at": datetime.now(),
+                    "metadata": metadata,
+                    "context": {
+                        "books_used": [],
+                        "search_query": None,
+                        "fallback_used": False,
+                        "sources": [],
+                        "max_local_similarity": 0,
+                        "rag_enabled": False
+                    }
                 }
-                print(res_message)
-                await self.save_chat_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=response.choices[0].message.content
-                )
-                # todo: insert response to database
+                
                 return res_message
 
         except Exception as e:
@@ -425,6 +463,64 @@ class ChatService:
         norm_q1 = self._normalize_query(query1)
         norm_q2 = self._normalize_query(query2)
         return SequenceMatcher(None, norm_q1, norm_q2).ratio()
+        
+    async def _classify_query(self, query_text: str) -> Dict[str, Any]:
+        """
+        Classify the query type and extract structured parameters.
+        
+        Args:
+            query_text: User's query about books
+            
+        Returns:
+            Dictionary with query classification data
+        """
+        
+        system_prompt = """
+        You are a query analyzer for a book recommendation system.
+        Analyze the user's query about books and extract search parameters.
+        
+        Return a JSON with the following fields:
+        - query_type: One of [genre, author, time_based, topic, vague, comparison]
+        - semantic_query: The core concepts for semantic search
+        - structured_filters: Any structured parameters like:
+            - author: Author name if specified
+            - year_min: Minimum publication year if specified
+            - year_max: Maximum publication year if specified
+            - genre: Genre or category if specified
+            - min_pages: Minimum page count if specified
+            - max_pages: Maximum page count if specified
+            - language: Book language if specified
+        - sort_by: How results should be sorted [relevance, year, rating, popularity]
+        - comparison_items: If this is a comparison query, list the items being compared
+        
+        Examples:
+        1. "Books about space travel" -> {"query_type": "topic", "semantic_query": "space travel books", "structured_filters": {}, "sort_by": "relevance"}
+        2. "Romance novels published after 2015" -> {"query_type": "time_based", "semantic_query": "romance novels", "structured_filters": {"genre": "romance", "year_min": 2015}, "sort_by": "year"}
+        3. "Is Lord of the Rings better than Game of Thrones?" -> {"query_type": "comparison", "semantic_query": "fantasy books", "comparison_items": ["Lord of the Rings", "Game of Thrones"], "sort_by": "relevance"}
+        """
+        
+        try:
+            response = await completion(
+                model="gemini/gemini-2.0-flash",
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": f"Analyze this query: {query_text}"}
+                ],
+                response_format={"type": "json_object"}
+            )
+            
+            result = json.loads(response.choices[0].message.content)
+            logger.info(f"Query classification: {result}")
+            return result
+        except Exception as e:
+            logger.error(f"Error classifying query: {e}")
+            # Default fallback
+            return {
+                "query_type": "vague",
+                "semantic_query": query_text,
+                "structured_filters": {},
+                "sort_by": "relevance"
+            }
 
     # Check for similar queries in recent history
     async def _check_similar_queries(self, session_id: str, user_message: str, 
@@ -435,9 +531,49 @@ class ChatService:
         if not conn:
             return None
         
+        # Check if message is a short confirmation/affirmation
+        message_lower = user_message.lower().strip()
+        is_confirmation = message_lower in ["có", "yes", "y", "đúng", "đúng vậy", "chính xác", "ok", "ừ", "oke", "okay"]
+        is_negation = message_lower in ["không", "no", "n", "không phải", "sai", "chưa"]
+        
         try:
             with conn.cursor() as cur:
-                # Get recent user messages
+                # First check if this is a response to a question from the bot
+                if is_confirmation or is_negation:
+                    # Get the last bot message to see if it contains a question
+                    cur.execute("""
+                        SELECT message_content, intent_data
+                        FROM chat_messages_bert_base
+                        WHERE session_id = %s
+                          AND message_type = 'assistant'
+                          AND created_at = (
+                            SELECT MAX(created_at)
+                            FROM chat_messages_bert_base
+                            WHERE session_id = %s
+                              AND message_type = 'assistant'
+                          )
+                    """, (session_id, session_id))
+                    
+                    last_bot_message = cur.fetchone()
+                    if last_bot_message:
+                        bot_content = last_bot_message[0]
+                        bot_metadata = last_bot_message[1]
+                        
+                        # Check if the last bot message ended with a question
+                        has_question = any(marker in bot_content.lower() for marker in [
+                            "?", "bạn có muốn", "bạn muốn", "có muốn", "bạn có cần", "bạn cần"
+                        ])
+                        
+                        if has_question:
+                            return {
+                                "is_confirmation_response": True,
+                                "confirmed": is_confirmation,
+                                "rejected": is_negation,
+                                "last_bot_message": bot_content,
+                                "last_bot_metadata": bot_metadata
+                            }
+                
+                # Regular similar query check
                 cur.execute("""
                     SELECT 
                         m1.message_content,
@@ -484,6 +620,196 @@ class ChatService:
         except Exception as e:
             logger.error(f"Error checking similar queries: {e}")
             return None
+        finally:
+            conn.close()
+            
+    # Specialized Query Handlers
+    async def _handle_comparison_query(
+        self, 
+        items_to_compare: List[str], 
+        comparison_criteria: str = "general"
+    ) -> Dict[str, Any]:
+        """
+        Handle book comparison queries by fetching data on multiple books
+        and providing a structured comparison.
+        
+        Args:
+            items_to_compare: List of book titles to compare
+            comparison_criteria: What aspect to focus on in comparison
+            
+        Returns:
+            Dictionary with comparison results
+        """
+        books_data = []
+        
+        # Get data for each book
+        search_service = get_advanced_search_service()
+        for item in items_to_compare:
+            # Search for the specific book
+            result = await search_service.semantic_search(
+                query=item,
+                limit=1,
+                threshold=0.5
+            )
+            
+            if isinstance(result, list) and result and len(result) > 0:
+                books_data.append(result[0])
+        
+        # If we found the books, request a comparison
+        if len(books_data) >= 2:
+            system_prompt = f"""
+            Compare these books based on {comparison_criteria}. Provide a structured comparison
+            highlighting the differences and similarities in terms of:
+            - Writing style
+            - Target audience
+            - Themes and content
+            - Critical reception
+            - Which readers would prefer each one
+            
+            Focus only on comparing these specific books based on the provided information.
+            """
+            
+            try:
+                response = await completion(
+                    model="gemini/gemini-2.0-flash",
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": json.dumps(books_data)}
+                    ]
+                )
+                
+                return {
+                    "success": True,
+                    "comparison_result": response.choices[0].message.content,
+                    "books_compared": books_data
+                }
+            except Exception as e:
+                logger.error(f"Comparison generation error: {e}")
+                return {
+                    "success": False,
+                    "error": f"Error generating comparison: {str(e)}"
+                }
+        else:
+            return {
+                "success": False,
+                "error": "Could not find sufficient data for the requested books"
+            }
+
+    async def _handle_vague_query(
+        self,
+        user_id: str,
+        query_text: str
+    ) -> Dict[str, Any]:
+        """
+        Handle vague queries by personalizing responses based on user history
+        or asking clarifying questions.
+        
+        Args:
+            user_id: The user ID to fetch history for
+            query_text: The vague query text
+            
+        Returns:
+            Dictionary with personalized response
+        """
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            # Check if user has any favorites or bookshelf items
+            with conn.cursor() as cur:
+                # Check for favorites
+                cur.execute(
+                    """
+                    SELECT b.* FROM books b
+                    JOIN favorites f ON b.isbn13 = f.isbn13
+                    WHERE f.user_id = %s
+                    LIMIT 5
+                    """,
+                    (user_id,)
+                )
+                favorites = cur.fetchall()
+                
+                # Check for recent books
+                cur.execute(
+                    """
+                    SELECT b.* FROM books b
+                    JOIN bookshelf bs ON b.isbn13 = bs.isbn13
+                    WHERE bs.user_id = %s
+                    ORDER BY bs.updated_at DESC
+                    LIMIT 5
+                    """,
+                    (user_id,)
+                )
+                recent_books = cur.fetchall()
+            
+            if favorites or recent_books:
+                # User has history - personalize response
+                system_prompt = """
+                You are a personalized book recommendation assistant.
+                Based on the user's reading history and favorites,
+                suggest new books they might enjoy. Explain why you're
+                recommending each book based on their previous interests.
+                """
+                
+                user_context = "User's reading history:\n"
+                
+                if favorites:
+                    user_context += "Favorites:\n"
+                    for book in favorites:
+                        user_context += f"- {book[1]} by {book[3]} ({book[4]})\n"
+                
+                if recent_books:
+                    user_context += "\nRecently viewed:\n"
+                    for book in recent_books:
+                        user_context += f"- {book[1]} by {book[3]} ({book[4]})\n"
+                
+                response = await completion(
+                    model="gemini/gemini-2.0-flash",
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": f"{user_context}\n\nUser query: {query_text}"}
+                    ]
+                )
+                
+                return {
+                    "success": True,
+                    "response_type": "personalized",
+                    "content": response.choices[0].message.content,
+                    "has_user_history": True
+                }
+            else:
+                # New user - ask clarifying questions
+                system_prompt = """
+                You are a friendly book recommendation assistant speaking with a new user.
+                The user has given a vague query without specific preferences.
+                Ask 2-3 clarifying questions about their reading preferences:
+                - Favorite genres
+                - Recent books they've enjoyed
+                - Preferred themes or topics
+                - Reading level or age group
+                
+                Be conversational and helpful.
+                """
+                
+                response = await completion(
+                    model="gemini/gemini-2.0-flash",
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": query_text}
+                    ]
+                )
+                
+                return {
+                    "success": True,
+                    "response_type": "clarifying",
+                    "content": response.choices[0].message.content,
+                    "has_user_history": False
+                }
+        
+        except Exception as e:
+            logger.error(f"Error handling vague query: {e}")
+            return {"success": False, "error": str(e)}
         finally:
             conn.close()
 
@@ -678,7 +1004,7 @@ class ChatService:
         logger.info(f"🔄 Processing chat message for session {session_id}")
         
         try:
-            # Check for duplicate query first
+            # Check for duplicate query first or confirmation responses
             duplicate_check = await self._check_similar_queries(
                 session_id=session_id, 
                 user_message=user_message,
@@ -686,15 +1012,127 @@ class ChatService:
                 window_minutes=5
             )
             
-            if duplicate_check and duplicate_check.get("duplicate_found"):
-                logger.info(f"🔄 Duplicate query detected for session {session_id}")
+            # Save user message first (we'll always want to save this)
+            user_msg_result = await self.save_chat_message(
+                session_id=session_id,
+                role="user",
+                content=user_message
+            )
+            
+            # Handle confirmation response ("có", "không", etc.)
+            if duplicate_check and duplicate_check.get("is_confirmation_response"):
+                logger.info(f"🔄 Confirmation response detected for session {session_id}")
                 
-                # Save user message
-                user_msg_result = await self.save_chat_message(
-                    session_id=session_id,
-                    role="user",
-                    content=user_message
-                )
+                # Handle "yes" response to a question
+                if duplicate_check.get("confirmed"):
+                    # Parse the last bot message to understand what action to take
+                    last_bot_message = duplicate_check.get("last_bot_message", "")
+                    
+                    # Extract action from the question - the pattern we're looking for
+                    # e.g. "Bạn có muốn tôi tìm kiếm X không?"
+                    action_match = re.search(r"có muốn tôi (.*?)\s(?:không|ko|k|chứ)", last_bot_message.lower())
+                    search_match = re.search(r"tìm(?:\s+kiếm)?\s+(?:.*?)?([\w\s]+)(?:\s+không|\s+ko|\s+k|$|chứ|\?)", last_bot_message.lower())
+                    
+                    if search_match or action_match:
+                        # Extract search target
+                        search_target = None
+                        if action_match:
+                            action_text = action_match.group(1)
+                            search_target = re.search(r"(?:tìm|kiếm)\s+(?:.*?)?([\w\s]+)(?:$|\s+cho)", action_text)
+                            if search_target:
+                                search_target = search_target.group(1).strip()
+                        elif search_match:
+                            search_target = search_match.group(1).strip()
+                        
+                        if search_target:
+                            # Create a more specific search query
+                            enhanced_search = f"Tìm kiếm chính xác: {search_target} (phiên bản chính thức)"
+                            
+                            # Generate a new response using this search
+                            logger.info(f"� Performing follow-up search for: {enhanced_search}")
+                            
+                            # Generate bot response for this follow-up search
+                            follow_up_result = await self._generate_bot_response(
+                                session_id, 
+                                override_last_user_message=enhanced_search,
+                                is_follow_up=True
+                            )
+                            
+                            if follow_up_result.get("success"):
+                                bot_msg_result = await self.save_chat_message(
+                                    session_id=session_id,
+                                    role="assistant",
+                                    content=follow_up_result["response"],
+                                    metadata={
+                                        "follow_up_action": True,
+                                        "original_query": user_message,
+                                        "enhanced_query": enhanced_search,
+                                        "context_books": follow_up_result.get("context_books", []),
+                                        "search_query": follow_up_result.get("search_query"),
+                                        "sources": follow_up_result.get("sources", [])
+                                    }
+                                )
+                                
+                                return {
+                                    "success": True,
+                                    "user_message": user_msg_result["message"],
+                                    "bot_message": bot_msg_result["message"],
+                                    "context": {
+                                        "follow_up_action": True,
+                                        "books_used": follow_up_result.get("context_books", []),
+                                        "search_query": follow_up_result.get("search_query"),
+                                        "sources": follow_up_result.get("sources", []),
+                                        "rag_enabled": use_rag
+                                    }
+                                }
+                    
+                    # Default handling for "yes" if no specific action was identified
+                    bot_response = "Tôi hiểu bạn đã xác nhận, nhưng tôi không chắc phải thực hiện hành động cụ thể nào. Bạn có thể cho tôi biết thêm chi tiết về những gì bạn đang tìm kiếm không?"
+                    bot_msg_result = await self.save_chat_message(
+                        session_id=session_id,
+                        role="assistant",
+                        content=bot_response,
+                        metadata={
+                            "confirmation_handled": True,
+                            "action_identified": False
+                        }
+                    )
+                    
+                    return {
+                        "success": True,
+                        "user_message": user_msg_result["message"],
+                        "bot_message": bot_msg_result["message"],
+                        "context": {
+                            "confirmation_handled": True,
+                            "rag_enabled": use_rag
+                        }
+                    }
+                    
+                # Handle "no" response 
+                elif duplicate_check.get("rejected"):
+                    bot_response = "Hiểu rồi. Bạn cần tôi giúp gì thêm không?"
+                    bot_msg_result = await self.save_chat_message(
+                        session_id=session_id,
+                        role="assistant",
+                        content=bot_response,
+                        metadata={
+                            "rejection_handled": True
+                        }
+                    )
+                    
+                    return {
+                        "success": True,
+                        "user_message": user_msg_result["message"],
+                        "bot_message": bot_msg_result["message"],
+                        "context": {
+                            "rejection_handled": True,
+                            "rag_enabled": use_rag
+                        }
+                    }
+            
+            # Handle duplicate query detection
+            elif duplicate_check and duplicate_check.get("duplicate_found"):
+                logger.info(f"🔄 Duplicate query detected for session {session_id}")
                 
                 # Use cached response with note
                 cached_response = duplicate_check["cached_response"]
@@ -785,8 +1223,18 @@ class ChatService:
             logger.error(f"❌ Error processing chat message with RAG: {e}")
             return {"success": False, "error": str(e)}
         
-    async def _generate_bot_response(self, session_id: str) -> Dict[str, Any]:
-        # get session history by session_id sort by created_at asc
+    async def _generate_bot_response(self, session_id: str, override_last_user_message: str = None, is_follow_up: bool = False) -> Dict[str, Any]:
+        """
+        Generate a response using the conversation context, query classification, and LLM.
+        
+        Args:
+            session_id: The chat session ID
+            override_last_user_message: Optional message to use instead of the last user message
+            is_follow_up: Whether this is a follow-up action to a previous query
+            
+        Returns:
+            Response data dictionary
+        """
         print(f"🔍 DEBUG - Starting _generate_bot_response for session: {session_id}")
         logger.info(f"🔍 Starting bot response generation for session: {session_id}")
         
@@ -796,6 +1244,19 @@ class ChatService:
             return {"success": False, "error": "Database connection failed"}
         
         try:
+            # First get user ID for this session
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT user_id FROM chat_sessions_bert_base
+                    WHERE session_id = %s
+                    """,
+                    (session_id,)
+                )
+                session_info = cur.fetchone()
+                user_id = session_info[0] if session_info else None
+            
+            # Get conversation history
             with conn.cursor() as cur:
                 print(f"🔍 DEBUG - Executing database query for session: {session_id}")
                 cur.execute(
@@ -813,71 +1274,172 @@ class ChatService:
                 if not messages:
                     print("🔍 DEBUG ERROR - No messages found")
                     return {"success": False, "error": "Message not found"}
-             
-                tools = [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": "semantic_search_books",
-                            "description": "Search for books of ANY TYPE using semantic search. This tool can find all types of books: fiction, non-fiction, cookbooks, technical books, children's books, textbooks, etc.",
-                            "parameters": {
-                                "type": "object",
-                                "properties": {
-                                    "query": {"type": "string", "description": "The search query. If user asks for books similar to a title, convert it to descriptive tags/genres instead of copying their sentence."},
-                                    "top_k": {"type": "integer", "description": "The number of results to return"},
-                                    "search_type": {"type": "string", "description": "The search type: semantic or exact"}
-                                },
-                                "required": ["query", "top_k", "search_type"]
+                
+                # Get the latest user message or use override message if provided
+                if override_last_user_message:
+                    latest_user_message = override_last_user_message
+                    print(f"🔍 DEBUG - Using override message: {latest_user_message}")
+                else:
+                    latest_user_message = next((msg[1] for msg in reversed(messages) if msg[0] == "user"), None)
+                    
+                if not latest_user_message:
+                    return {"success": False, "error": "No user message found"}
+                
+                try:
+                    # Classify query to determine handling strategy
+                    query_analysis = await self._classify_query(latest_user_message)
+                    print(f"🔍 DEBUG - Query classified as: {query_analysis.get('query_type')}")
+                    logger.info(f"Query classified as {query_analysis.get('query_type')}")
+                    
+                    # Extract query parameters
+                    query_type = query_analysis.get("query_type", "vague")
+                    semantic_query = query_analysis.get("semantic_query", latest_user_message)
+                    filters = query_analysis.get("structured_filters", {})
+                    sort_by = query_analysis.get("sort_by", "relevance")
+                    comparison_items = query_analysis.get("comparison_items", [])
+                    
+                    # Define tools based on query type
+                    tools = [
+                        # Basic semantic search (original)
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": "semantic_search_books",
+                                "description": "Search for books of ANY TYPE using semantic search. This tool can find all types of books: fiction, non-fiction, cookbooks, technical books, children's books, textbooks, etc.",
+                                "parameters": {
+                                    "type": "object",
+                                    "properties": {
+                                        "query": {"type": "string", "description": "The search query. If user asks for books similar to a title, convert it to descriptive tags/genres instead of copying their sentence."},
+                                        "top_k": {"type": "integer", "description": "The number of results to return"},
+                                        "search_type": {"type": "string", "description": "The search type: semantic or exact"}
+                                    },
+                                    "required": ["query", "top_k", "search_type"]
+                                }
+                            }
+                        },
+                        # New hybrid search tool
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": "hybrid_search_books",
+                                "description": "Search for books using both semantic similarity and structured filters like author, year, genre, etc.",
+                                "parameters": {
+                                    "type": "object",
+                                    "properties": {
+                                        "semantic_query": {"type": "string", "description": "The core semantic search terms"},
+                                        "filters": {
+                                            "type": "object",
+                                            "properties": {
+                                                "author": {"type": "string", "description": "Filter by author name"},
+                                                "year_min": {"type": "integer", "description": "Minimum publication year"},
+                                                "year_max": {"type": "integer", "description": "Maximum publication year"},
+                                                "genre": {"type": "string", "description": "Filter by genre or category"},
+                                                "min_pages": {"type": "integer", "description": "Minimum page count"},
+                                                "max_pages": {"type": "integer", "description": "Maximum page count"},
+                                                "language": {"type": "string", "description": "Filter by book language"}
+                                            }
+                                        },
+                                        "sort_by": {"type": "string", "description": "How to sort results: relevance, year, rating, or popularity"},
+                                        "limit": {"type": "integer", "description": "Number of results to return"}
+                                    },
+                                    "required": ["semantic_query"]
+                                }
                             }
                         }
-                    },
-                    # {
-                    #     "type": "function",
-                    #     "function": {
-                    #         "name": "search_book_by_title",
-                    #         "description": "Search for a book by its title that contains the specified keywords.",
-                    #         "parameters": {
-                    #             "type": "object",
-                    #             "properties": {
-                    #                 "keywords": {"type": "string", "description": "Keywords to search in book titles"}
-                    #             },
-                    #             "required": ["keywords"]
-                    #         }
-                    #     }
-                    # }
-                ]
-                system_prompt = system_prompt = """
-You are a helpful assistant specialized in recommending books. 
+                    ]
+                    
+                    # Add comparison tool if needed
+                    if query_type == "comparison":
+                        tools.append({
+                            "type": "function",
+                            "function": {
+                                "name": "compare_books",
+                                "description": "Compare two or more specific books in detail",
+                                "parameters": {
+                                    "type": "object",
+                                    "properties": {
+                                        "books": {"type": "array", "items": {"type": "string"}, "description": "Book titles to compare"},
+                                        "criteria": {"type": "string", "description": "Aspect to focus on in the comparison"}
+                                    },
+                                    "required": ["books"]
+                                }
+                            }
+                        })
+                    
+                    # Select appropriate system prompt based on query type
+                    system_prompts = {
+                        "genre": """You are a book recommendation expert. The user is asking for books in a specific genre.
+Use hybrid_search_books with appropriate genre filters to find relevant books. Respond in the language of the user's query.""",
+                        
+                        "author": """You are a book recommendation expert. The user is asking about books by a specific author.
+Use hybrid_search_books with the author filter to find all books by this author. Respond in the language of the user's query.""",
+                        
+                        "time_based": """You are a book recommendation expert. The user is asking for books from a specific time period.
+Use hybrid_search_books with year filters to find books published in that timeframe. Respond in the language of the user's query.""",
+                        
+                        "comparison": """You are a book comparison expert. The user wants to compare specific books.
+Use compare_books to perform a detailed comparison between these titles. Respond in the language of the user's query.""",
+                        
+                        "vague": """You are a friendly book recommendation assistant. The user's query is vague.
+Ask clarifying questions about genres they enjoy, recent books they've liked, or specific interests.
+Respond in the language of the user's query."""
+                    }
+                    
+                    system_prompt = system_prompts.get(
+                        query_type,
+                        """You are a helpful assistant specialized in recommending books.
 
-IMPORTANT RULES:
-- If the user asks for ANY TYPE of book recommendations, similar books, or related books, you MUST call the tool `semantic_search_books`.
-- The tool can search for ALL types of books including: fiction, non-fiction, cookbooks, textbooks, children's books, technical books, etc.
-- NEVER refuse to search for any book type - always try to help by calling the tool.
+When the user asks for book recommendations, use the appropriate search tool:
+- For general requests, use semantic_search_books
+- For requests with specific filters (author, year, genre), use hybrid_search_books
+- For comparing books, use compare_books
+
+The system can search for all types of books including: fiction, non-fiction, cookbooks, textbooks, children's books, technical books, etc.
+Always try to help by calling the appropriate tool."""
+                    )
+                except Exception as e:
+                    logger.error(f"Error during query classification: {e}")
+                    # Fallback to simple system prompt
+                    system_prompt = """You are a helpful assistant specialized in recommending books.
 
 Rules:
 - If the user asks for book recommendations, similar books, or related books, you MUST call the tool `semantic_search_books`.
 - When generating the `query` parameter for the tool, you MUST:
-  * Not copy the user’s question literally.
-  * Extract the main genres, themes, styles, or keywords from the user’s request.
+  * Not copy the user's question literally.
+  * Extract the main genres, themes, styles, or keywords from the user's request.
   * Convert them into short English tags separated by commas.
   * Example: 
       User: "Sách giống Harry Potter"
       Query: "fantasy, magic, wizard school, adventure"
-      User: "Sách về nấu ăn" → Query: "cooking, recipes, culinary, food"
-      User: "Sách giống Harry Potter" → Query: "fantasy, magic, wizard school, adventure"
-      User: "Sách về lập trình" → Query: "programming, coding, software development"
-      User: "Truyện tình cảm" → Query: "romance, love story, relationships"
-      User: "Sách giống Harry Potter" -> Query: "A fantasy novel about magic, a wizarding school, and exciting adventures."
-- After calling the tool, you MUST always answer the user’s request based on the tool results (even if not perfect).
+      User: "Sách về nấu ăn" - Query: "cooking, recipes, culinary, food"
+      User: "Sách về lập trình" - Query: "programming, coding, software development"
+      User: "Truyện tình cảm" - Query: "romance, love story, relationships"
+- After calling the tool, you MUST always answer the user's request based on the tool results (even if not perfect).
 - The final answer format must be:
-"Dựa trên yêu cầu của bạn, tôi có thể đề xuất những cuốn sách sau:\n\n"
-"Base on your request, I can recommend the following books:\n\n"
-+ (list each book with: ISBN, Title, Author, Short Description, Similarity Score)
-+ Present the list in a clean, readable format (keep the same language as the books data)
-+ If user query is in Vietnamese, answer in Vietnamese. If user query is in English, answer in English.
-""" 
-# - if user asks for specific book titles, authors, you can use the `search_book_by_title` tool instead.
-# After calling the tool, you MUST always answer the user’s request based on the tool results (even if not perfect).
+  "Dựa trên yêu cầu của bạn, tôi có thể đề xuất những cuốn sách sau:"
+  "Based on your request, I can recommend the following books:"
+  (list each book with: ISBN, Title, Author, Short Description, Similarity Score)
+- Present the list in a clean, readable format (keep the same language as the books data)
+- If user query is in Vietnamese, answer in Vietnamese. If user query is in English, answer in English.
+"""
+                    tools = [
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": "semantic_search_books",
+                                "description": "Search for books using semantic search",
+                                "parameters": {
+                                    "type": "object",
+                                    "properties": {
+                                        "query": {"type": "string"},
+                                        "top_k": {"type": "integer"},
+                                        "search_type": {"type": "string"}
+                                    },
+                                    "required": ["query", "top_k", "search_type"]
+                                }
+                            }
+                        }
+                    ]
 
                 payloadMessages = [
                     {"role": "system", "content": system_prompt},
@@ -903,24 +1465,86 @@ Rules:
                 
                 if(response.choices[0].message.tool_calls):
                     print(f"🔍 DEBUG - Processing tool call")
-                    raw_params = response.choices[0].message.tool_calls[0].function.arguments
+                    tool_call = response.choices[0].message.tool_calls[0]
+                    function_name = tool_call.function.name
+                    raw_params = tool_call.function.arguments
+                    print(f"🔍 DEBUG - Tool function: {function_name}")
                     print(f"🔍 DEBUG - Raw tool params: {raw_params}")
                     
                     params_dict = json.loads(raw_params)
-                    search_query = params_dict["query"]
-                    top_k = params_dict["top_k"]
-                    search_type = params_dict["search_type"]
-                    
-                    print(f"🔍 DEBUG - Parsed params - query: '{search_query}', top_k: {top_k}, search_type: '{search_type}'")
                     search_service = get_advanced_search_service()
-                    print(f"🔍 DEBUG - About to call semantic_search_v2 with query: '{search_query}', limit: {top_k}")
-                    logger.info(f"🔍 Calling semantic search with query: '{search_query}', limit: {top_k}")
                     
-                    search_results = await search_service.semantic_search_v2(
-                        query=search_query,
-                        limit=top_k,
-                        threshold=0.5
-                    )
+                    # Handle different tool types
+                    if function_name == "semantic_search_books":
+                        # Process semantic search
+                        search_query = params_dict["query"]
+                        top_k = params_dict["top_k"]
+                        search_type = params_dict["search_type"]
+                        
+                        print(f"🔍 DEBUG - Parsed params - query: '{search_query}', top_k: {top_k}, search_type: '{search_type}'")
+                        print(f"🔍 DEBUG - About to call semantic_search_v2 with query: '{search_query}', limit: {top_k}")
+                        logger.info(f"🔍 Calling semantic search with query: '{search_query}', limit: {top_k}")
+                        
+                        search_results = await search_service.semantic_search_v2(
+                            query=search_query,
+                            limit=top_k,
+                            threshold=0.5
+                        )
+                    
+                    elif function_name == "hybrid_search_books":
+                        # Process hybrid search
+                        semantic_query = params_dict["semantic_query"]
+                        filters = params_dict.get("filters", {})
+                        sort_by = params_dict.get("sort_by", "relevance")
+                        limit = params_dict.get("limit", 10)
+                        
+                        print(f"🔍 DEBUG - Hybrid search - query: '{semantic_query}', filters: {filters}, sort: {sort_by}")
+                        logger.info(f"🔍 Calling hybrid search with query: '{semantic_query}', filters: {filters}")
+                        
+                        search_results = await search_service.hybrid_search(
+                            semantic_query=semantic_query,
+                            filters=filters,
+                            sort_by=sort_by,
+                            limit=limit
+                        )
+                        
+                    elif function_name == "compare_books":
+                        # Process book comparison
+                        books_to_compare = params_dict.get("books", [])
+                        criteria = params_dict.get("criteria", "general")
+                        
+                        print(f"🔍 DEBUG - Book comparison - books: {books_to_compare}, criteria: {criteria}")
+                        logger.info(f"🔍 Comparing books: {books_to_compare}")
+                        
+                        comparison_result = await self._handle_comparison_query(
+                            items_to_compare=books_to_compare,
+                            comparison_criteria=criteria
+                        )
+                        
+                        # For comparison queries, use different result structure
+                        if comparison_result.get("success", False):
+                            search_results = {
+                                "success": True,
+                                "comparison_result": comparison_result.get("comparison_result"),
+                                "books": comparison_result.get("books_compared", [])
+                            }
+                        else:
+                            # Fallback to semantic search if comparison fails
+                            search_query = " ".join(books_to_compare)
+                            search_results = await search_service.semantic_search_v2(
+                                query=search_query, 
+                                limit=10,
+                                threshold=0.5
+                            )
+                    else:
+                        # Unknown tool
+                        logger.warning(f"Unknown tool function: {function_name}")
+                        search_query = latest_user_message
+                        search_results = await search_service.semantic_search_v2(
+                            query=search_query,
+                            limit=10,
+                            threshold=0.5
+                        )
                     
                     print(f"🔍 DEBUG - Search results type: {type(search_results)}")
                     print(f"🔍 DEBUG - Search results keys: {list(search_results.keys()) if isinstance(search_results, dict) else 'Not a dict'}")
@@ -1019,19 +1643,49 @@ Rules:
                         except Exception as fallback_error:
                             logger.error(f"❌ Google Search fallback error: {fallback_error}")
                     
-                    # append tool call from before response
+                    # Append tool call from before response
                     payloadMessages.append({
                         "role": "assistant",
                         "tool_calls": response.choices[0].message.tool_calls
                     })
+                    
+                    # For comparison queries, include the comparison result directly
+                    if function_name == "compare_books" and "comparison_result" in search_results:
+                        tool_content = {
+                            "success": True,
+                            "comparison_result": search_results["comparison_result"],
+                            "books": search_results.get("books", [])
+                        }
+                    else:
+                        # For search queries, use combined_results
+                        tool_content = combined_results
+                    
                     payloadMessages.append({
                         "role": "tool", 
                         "tool_call_id": response.choices[0].message.tool_calls[0].id, 
-                        "content": json.dumps(combined_results)
+                        "content": json.dumps(tool_content)
                     })
-                    print(payloadMessages)
                     print(f"🔍 DEBUG - Making second LLM call with {len(payloadMessages)} messages")
                     logger.info(f"🔍 Making second LLM call with tool results")
+                    
+                    # Add special instructions based on query type
+                    if query_type == "comparison" and "comparison_result" in search_results:
+                        payloadMessages.append({
+                            "role": "system",
+                            "content": "Present the comparison results in a structured, easy-to-read format. Focus on the differences and similarities between the books."
+                        })
+                    elif query_type == "vague":
+                        # For vague queries, personalize based on user if possible
+                        try:
+                            vague_response = await self._handle_vague_query(user_id, latest_user_message)
+                            if vague_response.get("success") and vague_response.get("content"):
+                                payloadMessages.append({
+                                    "role": "system",
+                                    "content": f"The user's query is vague. Use this personalized response: {vague_response.get('content')}"
+                                })
+                        except Exception as vague_error:
+                            logger.error(f"Error handling vague query: {vague_error}")
+                    
                     
                     response = completion(
                         model="gemini/gemini-2.0-flash",
@@ -1051,43 +1705,108 @@ Rules:
                         print(f"🔍 DEBUG - Message content type: {type(message.content)}")
                         print(f"🔍 DEBUG - Message content length: {len(message.content) if message.content else 'None/0'}")
                     
-                    # Log final results
-                    final_books = combined_results.get("books", [])
-                    print(f"🔍 DEBUG - Final response ready with {len(final_books)} books")
-                    logger.info(f"📚 Final combined results: {len(final_books)} books")
-                    logger.info(f"📚 Sample book: {final_books[0] if final_books else 'No books'}")
-                    
-                    # Extract response content safely
-                    response_content = None
-                    if hasattr(response, 'choices') and len(response.choices) > 0:
-                        response_content = response.choices[0].message.content
-                    
-                    if not response_content:
-                        print(f"🔍 DEBUG ERROR - No response content found, using fallback")
-                        response_content = "Xin lỗi, tôi không thể tạo phản hồi phù hợp lúc này. Vui lòng thử lại."
-                    
-                    return {
-                        "success": True,
-                        "response": response_content,
-                        "context_books": combined_results.get("books", []),
-                        "search_query": search_query,
-                        "fallback_used": fallback_used,
-                        "sources": sources,
-                        "max_local_similarity": max_similarity
-                    }
+                    # Log final results based on query type
+                    if query_type == "comparison" and "comparison_result" in search_results:
+                        # For comparison queries, use the comparison_result
+                        print(f"🔍 DEBUG - Final comparison response ready")
+                        logger.info(f"📚 Book comparison result prepared")
+                        
+                        # Extract response content safely
+                        response_content = None
+                        if hasattr(response, 'choices') and len(response.choices) > 0:
+                            response_content = response.choices[0].message.content
+                        
+                        if not response_content:
+                            print(f"🔍 DEBUG ERROR - No comparison response content found, using fallback")
+                            response_content = "Xin lỗi, tôi không thể so sánh những cuốn sách này lúc này. Vui lòng thử lại."
+                        
+                        return {
+                            "success": True,
+                            "response": response_content,
+                            "context_books": search_results.get("books", []),
+                            "query_type": "comparison",
+                            "search_query": None,  # No direct search query for comparisons
+                            "comparison_items": comparison_items
+                        }
+                    else:
+                        # For regular searches, use combined_results
+                        final_books = combined_results.get("books", [])
+                        print(f"🔍 DEBUG - Final response ready with {len(final_books)} books")
+                        logger.info(f"📚 Final combined results: {len(final_books)} books")
+                        logger.info(f"📚 Sample book: {final_books[0] if final_books else 'No books'}")
+                        
+                        # Extract response content safely
+                        response_content = None
+                        if hasattr(response, 'choices') and len(response.choices) > 0:
+                            response_content = response.choices[0].message.content
+                        
+                        if not response_content:
+                            print(f"🔍 DEBUG ERROR - No response content found, using fallback")
+                            response_content = "Xin lỗi, tôi không thể tạo phản hồi phù hợp lúc này. Vui lòng thử lại."
+                        
+                        # Determine search query based on which tool was used
+                        result_search_query = None
+                        if function_name == "semantic_search_books":
+                            result_search_query = search_query  # From semantic search
+                        elif function_name == "hybrid_search_books":
+                            result_search_query = semantic_query  # From hybrid search
+                        
+                        # For follow-up actions, modify the response
+                        if is_follow_up:
+                            # Prepend a context message if this is a follow-up action
+                            context_msg = "Dựa trên xác nhận của bạn, đây là kết quả tìm kiếm cụ thể hơn:\n\n"
+                            response_content = context_msg + response_content
+                        
+                        return {
+                            "success": True,
+                            "response": response_content,
+                            "context_books": combined_results.get("books", []),
+                            "query_type": query_type,
+                            "search_query": result_search_query,
+                            "fallback_used": fallback_used,
+                            "sources": sources,
+                            "max_local_similarity": max_similarity,
+                            "filters_applied": filters if function_name == "hybrid_search_books" else None,
+                            "is_follow_up": is_follow_up
+                        }
+                # No tool call was made - likely a conversation or greeting
+                response_content = response.choices[0].message.content if (hasattr(response, 'choices') and len(response.choices) > 0 and response.choices[0].message.content) else "Xin lỗi, tôi không thể tạo phản hồi lúc này."
+                
+                if is_follow_up:
+                    # Prepend a context message if this is a follow-up action
+                    context_msg = "Dựa trên xác nhận của bạn, tôi hiểu rằng bạn muốn thông tin chi tiết hơn:\n\n"
+                    response_content = context_msg + response_content
+                
                 return {
                     "success": True,
-                    "response": response.choices[0].message.content if (hasattr(response, 'choices') and len(response.choices) > 0 and response.choices[0].message.content) else "Xin lỗi, tôi không thể tạo phản hồi lúc này.",
+                    "response": response_content,
                     "context_books": [],
-                    "search_query": None
+                    "query_type": query_type,  # Include the classified query type
+                    "search_query": None,
+                    "filters_applied": None,
+                    "is_follow_up": is_follow_up
                 }
         except Exception as e:
             print(f"🔍 DEBUG ERROR - Exception in _generate_bot_response: {type(e).__name__}: {e}")
             print(f"🔍 DEBUG ERROR - Exception traceback:")
             import traceback
             traceback.print_exc()
-            logger.error(f"❌ Error getting session history: {e}")
-            return {"success": False, "error": str(e)}
+            logger.error(f"❌ Error in bot response generation: {e}")
+            
+            # Add query type if available
+            error_response = {
+                "success": False,
+                "error": str(e)
+            }
+            
+            # Include query type if we managed to classify it
+            try:
+                if 'query_type' in locals() and query_type:
+                    error_response["query_type"] = query_type
+            except:
+                pass
+                
+            return error_response
         finally:
             print(f"🔍 DEBUG - Closing database connection")
             conn.close()
