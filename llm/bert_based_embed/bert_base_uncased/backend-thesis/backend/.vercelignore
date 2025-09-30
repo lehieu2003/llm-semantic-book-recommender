@@ -1,0 +1,28 @@
+# Environments
+.env
+.venv
+env/
+venv/
+ENV/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local development files
+.git
+.github
+.gitignore
+README.md
+.md
+.env
+
+tests/
+
+# Static files that are large and not necessary for the API (if any)
+# app/static/large_files/
+
+# Development logs
+*.log
