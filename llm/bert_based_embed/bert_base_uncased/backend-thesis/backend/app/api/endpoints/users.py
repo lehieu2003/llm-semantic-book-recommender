@@ -73,14 +73,15 @@ async def update_user_profile(
 ):
     """
     Update user profile.
+    
+    Updates user's full name and email.
     """
     user_id = current_user.get("user_id")
     result = await user_service.update_user_profile(
         user_id=user_id,
         data={
             "full_name": user_data.full_name,
-            "email": user_data.email,
-            "avatar_url": user_data.avatar_url
+            "email": user_data.email
         }
     )
     

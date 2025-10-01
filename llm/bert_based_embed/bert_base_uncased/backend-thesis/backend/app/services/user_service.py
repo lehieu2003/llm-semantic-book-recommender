@@ -256,10 +256,6 @@ class UserService:
                     update_fields.append("email = %s")
                     params.append(data["email"])
                 
-                if "avatar_url" in data:
-                    update_fields.append("avatar_url = %s")
-                    params.append(data["avatar_url"])
-                
                 if not update_fields:
                     return {"success": False, "error": "No fields to update"}
                 
@@ -274,7 +270,7 @@ class UserService:
                 UPDATE users
                 SET {", ".join(update_fields)}
                 WHERE user_id = %s
-                RETURNING user_id, username, email, full_name, role, avatar_url
+                RETURNING user_id, username, email, full_name, role
                 """
                 
                 cur.execute(query, params)
@@ -289,8 +285,7 @@ class UserService:
                         "username": updated_user[1],
                         "email": updated_user[2],
                         "full_name": updated_user[3],
-                        "role": updated_user[4],
-                        "avatar_url": updated_user[5]
+                        "role": updated_user[4]
                     }
                 }
                 
