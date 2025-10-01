@@ -35,7 +35,15 @@ class FavoriteService:
         return {"success": True}
     
     async def add_book_to_favorites(self, user_id: str, isbn13: str, tags: Optional[List[str]] = None, notes: Optional[str] = None):
-        """Add a book to user's favorites."""
+        """
+        Add a book to user's favorites.
+        
+        Args:
+            user_id: ID of the user
+            isbn13: ISBN13 of the book to add
+            tags: Optional list of tags (defaults to None)
+            notes: Optional notes (defaults to None)
+        """
         conn = self.get_db_conn()
         if not conn:
             return {"success": False, "error": "Database connection failed"}

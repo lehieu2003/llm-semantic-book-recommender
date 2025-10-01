@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Body, Path, Query, File, UploadFile, Form
+from fastapi import APIRouter, Depends, HTTPException, Body, Path, Query, File, UploadFile, Form, Response
 from typing import List, Dict, Optional
 from pydantic import BaseModel
 
@@ -175,3 +175,73 @@ async def upload_avatar(
         await delete_avatar_file(old_avatar_url)
     
     return result
+
+@router.post("/logout", response_model=Dict)
+async def logout_user(
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Logout a user by invalidating their token.
+    
+    This endpoint will:
+    1. Clear the authentication cookie if set
+    2. Return a success response
+    
+    The actual token invalidation would typically happen client-side
+    by removing the token from storage.
+    """
+    # Clear any HTTP-only cookies if you're using them
+    response.delete_cookie(key="access_token")
+    
+    # Get user info for the response
+    user_id = current_user.get("user_id")
+    username = current_user.get("username", "User")
+    
+    return {
+        "success": True,
+        "message": f"User {username} has been logged out successfully",
+        "user_id": user_id
+    }
+
+@router.post("/refresh-token", response_model=Dict)
+async def refresh_token(
+    current_user: dict = Depends(get_current_user),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Generate a new access token for the current user.
+    
+    This endpoint will:
+    1. Verify the current user's token
+    2. Generate a new token with updated expiration
+    3. Return the new token
+    """
+    user_id = current_user.get("user_id")
+    
+    # Get fresh user data
+    user_result = await user_service.get_user_by_id(user_id)
+    
+    if not user_result["success"]:
+        raise HTTPException(status_code=401, detail="Could not refresh token")
+    
+    user_data = user_result["user"]
+    
+    # Create a new token
+    token = user_service.create_access_token(data={
+        "user_id": str(user_data["user_id"]),
+        "username": user_data["username"],
+        "role": user_data["role"]
+    })
+    
+    return {
+        "success": True,
+        "new_access_token": token,
+        "token_type": "bearer",
+        "user": {
+            "user_id": user_data["user_id"],
+            "username": user_data["username"],
+            "role": user_data["role"]
+        }
+    }
