@@ -90,29 +90,6 @@ async def get_categories(
     
     return result
 
-@router.get("/categories/{category_slug}", response_model=BookSearchResponse)
-async def get_category_books(
-    category_slug: str = Path(..., description="Category slug"),
-    page: int = Query(1, ge=1, description="Page number"),
-    limit: int = Query(12, ge=1, le=100, description="Number of books per page"),
-    book_service: BookService = Depends(get_book_service)
-):
-    """
-    Get books by category.
-    """
-    result = await book_service.get_category_books(
-        category_slug=category_slug, 
-        page=page, 
-        limit=limit
-    )
-    
-    if not result["success"]:
-        if result.get("error") == "Category not found":
-            raise HTTPException(status_code=404, detail="Category not found")
-        raise HTTPException(status_code=500, detail=result["error"])
-    
-    return result
-
 
 
 @router.get("/{isbn13}", response_model=dict)

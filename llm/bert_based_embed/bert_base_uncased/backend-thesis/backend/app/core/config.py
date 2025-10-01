@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     """
     API_V1_STR: str = "/api/v1"
     PROJECT_NAME: str = "Book Recommendation API"
-    PROJECT_DESCRIPTION: str = "API for semantic book recommendations using BERT embeddings"
+    PROJECT_DESCRIPTION: str = "API for smart book recommendation system"
     VERSION: str = "1.0.0"
     
     # CORS settings

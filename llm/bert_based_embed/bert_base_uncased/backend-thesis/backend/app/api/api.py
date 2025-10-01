@@ -10,7 +10,6 @@ from app.api.endpoints.admin import router as admin_router
 from app.api.endpoints.admin_books import router as admin_books_router
 from app.api.endpoints.home import router as home_router
 from app.api.endpoints.search import router as search_router
-from app.api.endpoints.advanced_search import router as advanced_search_router
 from app.api.endpoints.advanced_recommendations import router as advanced_recommendations_router
 
 api_router = APIRouter()
@@ -27,7 +26,6 @@ api_router.include_router(favorites_router, prefix="/favorites", tags=["favorite
 # Home and Search routes
 api_router.include_router(home_router, prefix="/home", tags=["home"])
 api_router.include_router(search_router, prefix="/search", tags=["search"])
-api_router.include_router(advanced_search_router, prefix="/advanced-search", tags=["advanced-search"])
 
 # Admin routes
 api_router.include_router(admin_router, prefix="/admin", tags=["admin"])

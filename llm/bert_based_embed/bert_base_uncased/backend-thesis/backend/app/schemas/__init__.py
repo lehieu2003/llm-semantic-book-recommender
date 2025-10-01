@@ -11,7 +11,6 @@ from .recommendation import RecommendationRequest, RecommendationResponse
 from .bookshelf import Bookshelf, BookshelfCreate, BookshelfUpdate, BookshelfItem, BookshelfItemBase, BookshelfItemCreate, BookshelfItemUpdate, BookshelfStats
 from .chat import Chat, ChatCreate, ChatResponse, ChatSession, ChatSessionCreate, ChatSessionUpdate, ChatMessage, ChatMessageCreate, ChatHistory
 from .favorite import Favorite, FavoriteCreate, FavoriteItem, FavoriteItemBase, FavoriteItemCreate, FavoriteItemUpdate, FavoriteStats
-from .semantic import SemanticRequest, SemanticResponse
 from .user import User, UserCreate, UserUpdate, UserLogin
 
 __all__ = [
@@ -42,8 +41,6 @@ __all__ = [
     "FavoriteItemCreate",
     "FavoriteItemUpdate",
     "FavoriteStats",
-    "SemanticRequest",
-    "SemanticResponse",
     "User",
     "UserCreate",
     "UserUpdate",
