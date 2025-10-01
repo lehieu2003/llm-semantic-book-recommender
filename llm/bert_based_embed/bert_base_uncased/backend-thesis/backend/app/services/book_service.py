@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional
 
 from app.core.config import settings
-from app.schemas.book import Book, BookSearchResult, BookDetailed
+from app.schemas.book import Book, BookSearchResult, BookDetailed, AdvancedSearchParams
 
 # Import required modules
 import psycopg
@@ -85,6 +85,142 @@ class BookService:
                 
         except Exception as e:
             logger.error(f"❌ Error getting books: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+    
+    async def advanced_search_books(self, search_params: AdvancedSearchParams) -> Dict[str, Any]:
+        """
+        Advanced search for books with multiple filters and sorting options.
+        """
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Build the WHERE clause based on search parameters
+                where_conditions = []
+                params = []
+                
+                # Keyword search in title or title_and_subtitle
+                if search_params.keyword and search_params.keyword.strip():
+                    where_conditions.append("(title ILIKE %s OR title_and_subtitle ILIKE %s)")
+                    keyword_param = f"%{search_params.keyword.strip()}%"
+                    params.extend([keyword_param, keyword_param])
+                
+                # Author search
+                if search_params.author and search_params.author.strip():
+                    where_conditions.append("authors ILIKE %s")
+                    params.append(f"%{search_params.author.strip()}%")
+                
+                # Category filter
+                if search_params.category and search_params.category.strip():
+                    where_conditions.append("(categories ILIKE %s OR simple_categories ILIKE %s)")
+                    category_param = f"%{search_params.category.strip()}%"
+                    params.extend([category_param, category_param])
+                
+                # Published year range
+                if search_params.published_year_from is not None:
+                    where_conditions.append("published_year >= %s")
+                    params.append(search_params.published_year_from)
+                
+                if search_params.published_year_to is not None:
+                    where_conditions.append("published_year <= %s")
+                    params.append(search_params.published_year_to)
+                
+                # Rating range
+                if search_params.rating_from is not None:
+                    where_conditions.append("average_rating >= %s")
+                    params.append(search_params.rating_from)
+                
+                if search_params.rating_to is not None:
+                    where_conditions.append("average_rating <= %s")
+                    params.append(search_params.rating_to)
+                
+                # Build WHERE clause
+                where_clause = ""
+                if where_conditions:
+                    where_clause = "WHERE " + " AND ".join(where_conditions)
+                
+                # Build ORDER BY clause
+                valid_order_fields = {
+                    "title": "title",
+                    "created_at": "created_at",
+                    "updated_at": "updated_at",
+                    "rating": "average_rating",
+                    "published_year": "published_year"
+                }
+                
+                order_field = valid_order_fields.get(search_params.order_by, "title")
+                order_direction = "DESC" if search_params.order_direction.lower() == "desc" else "ASC"
+                order_clause = f"ORDER BY {order_field} {order_direction} NULLS LAST"
+                
+                # Get total count for pagination
+                count_query = f"SELECT COUNT(*) FROM books {where_clause}"
+                cur.execute(count_query, params)
+                total_count = cur.fetchone()[0]
+                
+                # Get books with pagination
+                books_query = f"""
+                    SELECT isbn13, isbn10, title, title_and_subtitle, authors, 
+                           categories, simple_categories, thumbnail, description, 
+                           tagged_description, published_year, average_rating, 
+                           num_pages, ratings_count, created_at, updated_at
+                    FROM books
+                    {where_clause}
+                    {order_clause}
+                    LIMIT %s OFFSET %s
+                """
+                
+                # Add pagination parameters
+                pagination_params = params + [search_params.limit, search_params.skip]
+                cur.execute(books_query, pagination_params)
+                
+                books_data = cur.fetchall()
+                books = []
+                
+                for book in books_data:
+                    books.append({
+                        "isbn13": book[0],
+                        "isbn10": book[1],
+                        "title": book[2],
+                        "title_and_subtitle": book[3],
+                        "authors": book[4],
+                        "categories": book[5],
+                        "simple_categories": book[6],
+                        "thumbnail": book[7],
+                        "description": book[8],
+                        "tagged_description": book[9],
+                        "published_year": book[10] or 0,
+                        "average_rating": float(book[11]) if book[11] else 0.0,
+                        "num_pages": book[12] or 0,
+                        "ratings_count": book[13] or 0,
+                        "created_at": book[14].isoformat() if book[14] else None,
+                        "updated_at": book[15].isoformat() if book[15] else None
+                    })
+                
+                return {
+                    "success": True,
+                    "books": books,
+                    "total": total_count,
+                    "page": (search_params.skip // search_params.limit) + 1,
+                    "total_pages": (total_count + search_params.limit - 1) // search_params.limit,
+                    "search_params": {
+                        "keyword": search_params.keyword,
+                        "author": search_params.author,
+                        "category": search_params.category,
+                        "published_year_from": search_params.published_year_from,
+                        "published_year_to": search_params.published_year_to,
+                        "rating_from": search_params.rating_from,
+                        "rating_to": search_params.rating_to,
+                        "order_by": search_params.order_by,
+                        "order_direction": search_params.order_direction
+                    }
+                }
+                
+        except Exception as e:
+            logger.error(f"❌ Error in advanced search: {e}")
             return {"success": False, "error": str(e)}
         finally:
             conn.close()
@@ -247,59 +383,19 @@ class BookService:
             with conn.cursor() as cur:
                 # Get categories with book counts
                 cur.execute("""
-                    SELECT simple_categories, COUNT(*) as book_count
-                    FROM books 
-                    WHERE simple_categories IS NOT NULL 
-                    AND simple_categories != ''
-                    GROUP BY simple_categories
-                    ORDER BY book_count DESC
+                    SELECT DISTINCT categories
+                    FROM books
+                    WHERE categories IS NOT NULL 
+                    ORDER BY categories
                 """)
                 
                 categories_data = cur.fetchall()
                 categories = []
-                
-                # Sử dụng một mapping cho các danh mục phổ biến để có slug và icon đẹp hơn
-                category_mapping = {
-                    'Fiction': {'slug': 'van-hoc', 'name': 'Văn học', 'icon': '📖'},
-                    'Science': {'slug': 'khoa-hoc-vien-tuong', 'name': 'Khoa học - Viễn tưởng', 'icon': '🔬'},
-                    'History': {'slug': 'lich-su', 'name': 'Lịch sử', 'icon': '📜'},
-                    'Business': {'slug': 'kinh-doanh', 'name': 'Kinh doanh', 'icon': '💼'},
-                    'Psychology': {'slug': 'tam-ly', 'name': 'Tâm lý', 'icon': '🧠'},
-                    'Mystery': {'slug': 'trinh-tham', 'name': 'Trinh thám', 'icon': '🔍'},
-                    'Sports': {'slug': 'the-thao', 'name': 'Thể thao', 'icon': '⚽'},
-                    'Travel': {'slug': 'du-lich', 'name': 'Du lịch', 'icon': '✈️'},
-                    'Cooking': {'slug': 'nau-an', 'name': 'Nấu ăn', 'icon': '🍳'},
-                    'Education': {'slug': 'giao-duc', 'name': 'Giáo dục', 'icon': '🎓'},
-                    'Technology': {'slug': 'cong-nghe', 'name': 'Công nghệ', 'icon': '💻'},
-                    'Health': {'slug': 'suc-khoe', 'name': 'Sức khỏe', 'icon': '❤️'},
-                    'Family': {'slug': 'gia-dinh', 'name': 'Gia đình', 'icon': '👨‍👩‍👧‍👦'},
-                    'Children': {'slug': 'thieu-nhi', 'name': 'Thiếu nhi', 'icon': '🧸'}
-                }
-                
-                # Xử lý tất cả categories từ database, không chỉ những cái trong mapping
-                for cat_data in categories_data:
-                    category_name = cat_data[0]
-                    book_count = cat_data[1]
-                    
-                    # Tạo slug tự động cho các category không có trong mapping
-                    slug = category_name.lower().replace(' ', '-').replace('&', 'and')
-                    name = category_name
-                    icon = '📚'  # Icon mặc định
-                    
-                    # Sử dụng thông tin từ mapping nếu có
-                    if category_name in category_mapping:
-                        cat_info = category_mapping[category_name]
-                        slug = cat_info['slug']
-                        name = cat_info['name']
-                        icon = cat_info['icon']
-                    
+                for category in categories_data:
                     categories.append({
-                        'slug': slug,
-                        'name': name,
-                        'icon': icon,
-                        'book_count': book_count,
-                        'original_name': category_name
+                        'name': category[0],
                     })
+
                 
                 return {
                     'success': True,

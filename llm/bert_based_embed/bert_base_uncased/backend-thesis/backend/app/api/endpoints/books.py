@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends, Query, Path
 from typing import List, Optional
 
-from app.schemas.book import Book, BookSearchResponse, CategoryResponse, BookDetailed
+from app.schemas.book import Book, BookSearchResponse, CategoryResponse, BookDetailed, AdvancedSearchParams
 from app.services.book_service import BookService, get_book_service
 from app.api.dependencies import get_current_user
 
@@ -9,15 +9,48 @@ router = APIRouter()
 
 @router.get("/", response_model=dict)
 async def get_books(
-    skip: int = 0, 
-    limit: int = 100,
+    skip: int = Query(0, ge=0, description="Number of records to skip"),
+    limit: int = Query(100, ge=1, le=1000, description="Maximum number of records to return"),
+    keyword: Optional[str] = Query(None, description="Search in title or title_and_subtitle"),
+    author: Optional[str] = Query(None, description="Search by author name"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    published_year_from: Optional[int] = Query(None, ge=1000, le=2030, description="Minimum published year"),
+    published_year_to: Optional[int] = Query(None, ge=1000, le=2030, description="Maximum published year"),
+    rating_from: Optional[float] = Query(None, ge=0.0, le=5.0, description="Minimum rating"),
+    rating_to: Optional[float] = Query(None, ge=0.0, le=5.0, description="Maximum rating"),
+    order_by: str = Query("title", description="Order by: title, created_at, updated_at, rating, published_year"),
+    order_direction: str = Query("asc", description="Order direction: asc or desc"),
     current_user: dict = Depends(get_current_user),
     book_service: BookService = Depends(get_book_service)
 ):
     """
-    Retrieve all books with pagination.
+    Retrieve books with advanced search and filtering capabilities.
+    
+    Parameters:
+    - keyword: Search in title or title_and_subtitle
+    - author: Search by author name
+    - category: Filter by category
+    - published_year_from/to: Filter by publication year range
+    - rating_from/to: Filter by rating range
+    - order_by: Sort by title, created_at, updated_at, rating, or published_year
+    - order_direction: Sort direction (asc or desc)
     """
-    result = await book_service.get_books(skip=skip, limit=limit)
+    # Create search params object
+    search_params = AdvancedSearchParams(
+        keyword=keyword,
+        author=author,
+        category=category,
+        published_year_from=published_year_from,
+        published_year_to=published_year_to,
+        rating_from=rating_from,
+        rating_to=rating_to,
+        order_by=order_by,
+        order_direction=order_direction,
+        skip=skip,
+        limit=limit
+    )
+    
+    result = await book_service.advanced_search_books(search_params)
     
     if not result["success"]:
         raise HTTPException(status_code=500, detail=result["error"])
@@ -42,7 +75,7 @@ async def get_trending_books(
     
     return result
 
-@router.get("/categories", response_model=CategoryResponse)
+@router.get("/categories", response_model=dict)
 async def get_categories(
     current_user: dict = Depends(get_current_user),
     book_service: BookService = Depends(get_book_service)
