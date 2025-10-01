@@ -122,3 +122,19 @@ class CategoryResponse(BaseModel):
     """
     success: bool
     categories: List[Category]
+
+class AdvancedSearchParams(BaseModel):
+    """
+    Schema for advanced search parameters.
+    """
+    keyword: Optional[str] = Field(None, description="Search in title or title_and_subtitle")
+    author: Optional[str] = Field(None, description="Search by author name")
+    category: Optional[str] = Field(None, description="Filter by category")
+    published_year_from: Optional[int] = Field(None, ge=1000, le=2030, description="Minimum published year")
+    published_year_to: Optional[int] = Field(None, ge=1000, le=2030, description="Maximum published year")
+    rating_from: Optional[float] = Field(None, ge=0.0, le=5.0, description="Minimum rating")
+    rating_to: Optional[float] = Field(None, ge=0.0, le=5.0, description="Maximum rating")
+    order_by: Optional[str] = Field("title", description="Order by: title, created_at, updated_at, rating, published_year")
+    order_direction: Optional[str] = Field("asc", description="Order direction: asc or desc")
+    skip: Optional[int] = Field(0, ge=0, description="Number of records to skip")
+    limit: Optional[int] = Field(100, ge=1, le=1000, description="Maximum number of records to return")
