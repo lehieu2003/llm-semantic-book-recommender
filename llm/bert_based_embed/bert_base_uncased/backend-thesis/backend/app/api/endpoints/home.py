@@ -33,21 +33,6 @@ async def get_new_releases(
     
     return result
 
-@router.get("/bestsellers", response_model=Dict)
-async def get_home_bestsellers(
-    limit: int = Query(12, ge=1, le=50, description="Number of books to return"),
-    book_service: BookService = Depends(get_book_service)
-):
-    """
-    Get bestsellers for home page.
-    """
-    result = await book_service.get_bestsellers(limit=limit, page=1)
-    
-    if not result.get("success"):
-        raise HTTPException(status_code=500, detail=result.get("error", "Failed to get bestsellers"))
-    
-    return result
-
 @router.get("/top-rated", response_model=Dict)
 async def get_top_rated(
     limit: int = Query(12, ge=1, le=50, description="Number of books to return"),

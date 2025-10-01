@@ -9,19 +9,50 @@ router = APIRouter()
 
 @router.post("/", response_model=Dict)
 async def add_book_to_favorites(
-    item_data: FavoriteItemCreate,
+    isbn13: str = Body(..., embed=True, description="Book ISBN-13"),
     current_user: dict = Depends(get_current_user),
     favorite_service: FavoriteService = Depends(get_favorite_service)
 ):
     """
     Add a book to user's favorites.
+    
+    Only requires isbn13 parameter - the user_id is automatically extracted from the authentication token.
+    
+    Example request body:
+    ```json
+    {
+        "isbn13": "9780123456789"
+    }
+    ```
     """
     user_id = current_user.get("user_id")
     result = await favorite_service.add_book_to_favorites(
         user_id=user_id,
-        isbn13=item_data.isbn13,
-        tags=item_data.tags,
-        notes=item_data.notes
+        isbn13=isbn13
+    )
+    
+    if not result["success"]:
+        if result.get("error") == "Book not found":
+            raise HTTPException(status_code=404, detail="Book not found")
+        raise HTTPException(status_code=500, detail=result["error"])
+    
+    return result
+
+@router.post("/{isbn13}", response_model=Dict)
+async def add_book_to_favorites_by_path(
+    isbn13: str = Path(..., description="Book ISBN-13"),
+    current_user: dict = Depends(get_current_user),
+    favorite_service: FavoriteService = Depends(get_favorite_service)
+):
+    """
+    Add a book to user's favorites using path parameter.
+    
+    Alternative endpoint that accepts the ISBN13 directly in the URL path.
+    """
+    user_id = current_user.get("user_id")
+    result = await favorite_service.add_book_to_favorites(
+        user_id=user_id,
+        isbn13=isbn13
     )
     
     if not result["success"]:
