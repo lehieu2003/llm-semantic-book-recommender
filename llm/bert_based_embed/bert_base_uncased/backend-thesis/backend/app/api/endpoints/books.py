@@ -80,21 +80,7 @@ async def get_category_books(
     
     return result
 
-@router.get("/bestsellers", response_model=BookSearchResponse)
-async def get_bestsellers(
-    page: int = Query(1, ge=1, description="Page number"),
-    limit: int = Query(10, ge=1, le=100, description="Number of books per page"),
-    book_service: BookService = Depends(get_book_service)
-):
-    """
-    Get bestselling books.
-    """
-    result = await book_service.get_bestsellers(page=page, limit=limit)
-    
-    if not result["success"]:
-        raise HTTPException(status_code=500, detail=result["error"])
-    
-    return result
+
 
 @router.get("/{isbn13}", response_model=dict)
 async def get_book(

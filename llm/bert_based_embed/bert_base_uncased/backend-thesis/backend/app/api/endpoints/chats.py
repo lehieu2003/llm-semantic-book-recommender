@@ -134,44 +134,6 @@ async def clear_chat_history(
     
     return result
 
-@router.post("/messages", response_model=Dict)
-async def save_chat_message(
-    message_data: ChatMessageCreate,
-    chat_service: ChatService = Depends(get_chat_service)
-):
-    """
-    Save a chat message.
-    """
-    result = await chat_service.save_chat_message(
-        session_id=message_data.session_id,
-        role=message_data.role,
-        content=message_data.content,
-        metadata=message_data.metadata
-    )
-    result_bot = await chat_service.get_bot_response(
-        session_id=message_data.session_id
-    )
-    if not result["success"]:
-        raise HTTPException(status_code=500, detail=result["error"])
-    
-    # Add context for consistency with chat_with_rag
-    context = {}
-    if result_bot.get("metadata"):
-        context = {
-            "books_used": result_bot["metadata"].get("context_books", []),
-            "search_query": result_bot["metadata"].get("search_query"),
-            "fallback_used": result_bot["metadata"].get("fallback_used", False),
-            "sources": result_bot["metadata"].get("sources", []),
-            "max_local_similarity": result_bot["metadata"].get("max_local_similarity", 0),
-            "rag_enabled": False
-        }
-    
-    return {
-        "success": True,
-        "message": result["message"],
-        "bot_message": result_bot["content"],
-        "context": context
-    }
 
 @router.post("/messages/rag", response_model=Dict)
 async def chat_with_rag(
