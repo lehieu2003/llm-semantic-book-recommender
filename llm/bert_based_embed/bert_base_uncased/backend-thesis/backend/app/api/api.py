@@ -6,6 +6,7 @@ from app.api.endpoints.users import router as users_router
 from app.api.endpoints.chats import router as chats_router
 from app.api.endpoints.bookshelves import router as bookshelves_router
 from app.api.endpoints.favorites import router as favorites_router
+from app.api.endpoints.ratings import router as ratings_router
 from app.api.endpoints.admin import router as admin_router
 from app.api.endpoints.admin_books import router as admin_books_router
 from app.api.endpoints.home import router as home_router
@@ -22,6 +23,7 @@ api_router.include_router(users_router, prefix="/users", tags=["users"])
 api_router.include_router(chats_router, prefix="/chats", tags=["chats"])
 api_router.include_router(bookshelves_router, prefix="/bookshelves", tags=["bookshelves"])
 api_router.include_router(favorites_router, prefix="/favorites", tags=["favorites"])
+api_router.include_router(ratings_router, prefix="/ratings", tags=["ratings"])
 
 # Home and Search routes
 api_router.include_router(home_router, prefix="/home", tags=["home"])

@@ -52,11 +52,8 @@ async def startup_db_client():
     
     # Initialize BERT model
     logger.info("🤖 Initializing BERT embedding model...")
-    success = await init_bert_model()
-    if success:
-        logger.info("✅ BERT model initialized successfully")
-    else:
-        logger.warning("⚠️ Failed to initialize BERT model")
+    init_bert_model()
+
     
     logger.info("🎉 Startup completed successfully!")
 
