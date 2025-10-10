@@ -840,6 +840,8 @@ class ChatService:
                 
                 # Process and extract book info
                 books = []
+                # print the first 5 items for debugging
+                print("Google Search Results (first 5):", data["items"][:5])
                 for item in data["items"][:5]:
                     book = self._extract_book_from_google_result(item)
                     if book:
@@ -873,7 +875,7 @@ class ChatService:
                 "authors": self._extract_author(title, snippet),
                 "description": snippet[:200] + "..." if len(snippet) > 200 else snippet,
                 "source_url": link,
-                "similarity_score": 0.5,
+                # "similarity_score": 0.5, # not return score here
                 "search_type": "google_search",
                 "source": "google_custom_search",
                 "isbn13": None,
@@ -1003,12 +1005,41 @@ class ChatService:
         print(f"🔄 DEBUG - user_message: '{user_message}', use_rag: {use_rag}")
         logger.info(f"🔄 Processing chat message for session {session_id}")
         
+        # Check for immediate duplicates (same message within the last 3 seconds)
+        conn = self.get_db_conn()
+        if conn:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("""
+                        SELECT created_at FROM chat_messages 
+                        WHERE session_id = %s AND user_id = %s AND message_content = %s AND message_type = 'user'
+                        AND created_at > NOW() - INTERVAL '3 seconds'
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                    """, (session_id, user_id, user_message))
+                    
+                    recent_duplicate = cur.fetchone()
+                    if recent_duplicate:
+                        print(f"⚠️ Immediate duplicate message detected! Skipping: {user_message}")
+                        logger.warning(f"Duplicate message rejected: {user_message[:30]}... in session {session_id}")
+                        return {
+                            "success": True,
+                            "warning": "Duplicate message detected",
+                            "user_message": {"content": user_message, "role": "user"},
+                            "bot_message": {"content": "Tin nhắn đang được xử lý, vui lòng đợi trong giây lát.", "role": "assistant"},
+                            "context": {"duplicate_detected": True, "rag_enabled": use_rag}
+                        }
+            except Exception as e:
+                print(f"Error checking for immediate duplicates: {e}")
+            finally:
+                conn.close()
+        
         try:
             # Check for duplicate query first or confirmation responses
             duplicate_check = await self._check_similar_queries(
                 session_id=session_id, 
                 user_message=user_message,
-                similarity_threshold=0.85,
+                similarity_threshold=0.85, # retrieve past interactions with high similarity
                 window_minutes=5
             )
             
@@ -1163,12 +1194,7 @@ class ChatService:
                 }
             
             # Normal processing if no duplicate
-            # Save user message
-            user_msg_result = await self.save_chat_message(
-                session_id=session_id,
-                role="user",
-                content=user_message
-            )
+            # User message is already saved above, don't save it again
             
             if not user_msg_result.get("success"):
                 return {"success": False, "error": "Failed to save user message"}
