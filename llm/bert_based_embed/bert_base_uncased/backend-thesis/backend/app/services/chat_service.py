@@ -451,7 +451,6 @@ class ChatService:
             
     # Similar Query Detection Functions
     def _normalize_query(self, query: str) -> str:
-        """Normalize query for comparison"""
         import re
         # Remove punctuation, extra spaces, lowercase
         normalized = re.sub(r'[^\w\s]', '', query.lower().strip())
@@ -481,8 +480,9 @@ class ChatService:
         Analyze the user's query about books and extract search parameters.
         
         Return a JSON with the following fields:
-        - query_type: One of [genre, author, time_based, topic, vague, comparison]
+        - query_type: One of [genre, author, time_based, topic, vague]
         - semantic_query: The core concepts for semantic search
+        - is_specific_enough: Boolean indicating if the query contains enough specificity to perform a search without asking clarification questions
         - structured_filters: Any structured parameters like:
             - author: Author name if specified
             - year_min: Minimum publication year if specified
@@ -492,12 +492,22 @@ class ChatService:
             - max_pages: Maximum page count if specified
             - language: Book language if specified
         - sort_by: How results should be sorted [relevance, year, rating, popularity]
-        - comparison_items: If this is a comparison query, list the items being compared
+        
+        Guidelines for determining is_specific_enough:
+        - SET is_specific_enough = TRUE if any of these conditions are met:
+          * Query contains a specific book title (e.g., "Harry Potter", "To Kill a Mockingbird")
+          * Query contains a specific author name (e.g., "J.K. Rowling", "Stephen King")
+          * Query contains a specific genre AND additional descriptive terms (e.g., "fantasy books with dragons", "romance novels with happy endings")
+          * Query contains specific thematic elements or plot devices (e.g., "books about time travel", "novels about artificial intelligence")
+        - SET is_specific_enough = FALSE if:
+          * Query is extremely vague with no genre/theme/topic (e.g., "recommend me books", "what should I read?")
+          * Query only mentions a very broad genre with no other specifics (e.g., "fiction books", "fantasy novels" with no other details)
         
         Examples:
-        1. "Books about space travel" -> {"query_type": "topic", "semantic_query": "space travel books", "structured_filters": {}, "sort_by": "relevance"}
-        2. "Romance novels published after 2015" -> {"query_type": "time_based", "semantic_query": "romance novels", "structured_filters": {"genre": "romance", "year_min": 2015}, "sort_by": "year"}
-        3. "Is Lord of the Rings better than Game of Thrones?" -> {"query_type": "comparison", "semantic_query": "fantasy books", "comparison_items": ["Lord of the Rings", "Game of Thrones"], "sort_by": "relevance"}
+        1. "Books about space travel" -> {"query_type": "topic", "semantic_query": "space travel books", "is_specific_enough": true, "structured_filters": {}, "sort_by": "relevance"}
+        2. "Romance novels published after 2015" -> {"query_type": "time_based", "semantic_query": "romance novels", "is_specific_enough": true, "structured_filters": {"genre": "romance", "year_min": 2015}, "sort_by": "year"}
+        3. "Harry Potter" -> {"query_type": "topic", "semantic_query": "Harry Potter books series", "is_specific_enough": true, "structured_filters": {}, "sort_by": "relevance"}
+        4. "Can you recommend me books?" -> {"query_type": "vague", "semantic_query": "book recommendations", "is_specific_enough": false, "structured_filters": {}, "sort_by": "relevance"}
         """
         
         try:
@@ -515,10 +525,19 @@ class ChatService:
             return result
         except Exception as e:
             logger.error(f"Error classifying query: {e}")
-            # Default fallback
+            is_specific = len(query_text.strip().split()) >= 3
+            
+            # Look for keywords that might indicate specificity even in short queries
+            specific_indicators = ["book", "sách", "novel", "truyện", "author", "tác giả", "Harry Potter", "Rowling", "King"]
+            for indicator in specific_indicators:
+                if indicator.lower() in query_text.lower():
+                    is_specific = True
+                    break
+            
             return {
                 "query_type": "vague",
                 "semantic_query": query_text,
+                "is_specific_enough": is_specific,
                 "structured_filters": {},
                 "sort_by": "relevance"
             }
@@ -761,76 +780,6 @@ class ChatService:
             conn.close()
             
     # Specialized Query Handlers
-    async def _handle_comparison_query(
-        self, 
-        items_to_compare: List[str], 
-        comparison_criteria: str = "general"
-    ) -> Dict[str, Any]:
-        """
-        Handle book comparison queries by fetching data on multiple books
-        and providing a structured comparison.
-        
-        Args:
-            items_to_compare: List of book titles to compare
-            comparison_criteria: What aspect to focus on in comparison
-            
-        Returns:
-            Dictionary with comparison results
-        """
-        books_data = []
-        
-        # Get data for each book
-        search_service = get_advanced_search_service()
-        for item in items_to_compare:
-            # Search for the specific book
-            result = await search_service.semantic_search(
-                query=item,
-                limit=1,
-                threshold=0.5
-            )
-            
-            if isinstance(result, list) and result and len(result) > 0:
-                books_data.append(result[0])
-        
-        # If we found the books, request a comparison
-        if len(books_data) >= 2:
-            system_prompt = f"""
-            Compare these books based on {comparison_criteria}. Provide a structured comparison
-            highlighting the differences and similarities in terms of:
-            - Writing style
-            - Target audience
-            - Themes and content
-            - Critical reception
-            - Which readers would prefer each one
-            
-            Focus only on comparing these specific books based on the provided information.
-            """
-            
-            try:
-                response = await completion(
-                    model="gemini/gemini-2.0-flash",
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": json.dumps(books_data)}
-                    ]
-                )
-                
-                return {
-                    "success": True,
-                    "comparison_result": response.choices[0].message.content,
-                    "books_compared": books_data
-                }
-            except Exception as e:
-                logger.error(f"Comparison generation error: {e}")
-                return {
-                    "success": False,
-                    "error": f"Error generating comparison: {str(e)}"
-                }
-        else:
-            return {
-                "success": False,
-                "error": "Could not find sufficient data for the requested books"
-            }
 
     async def _handle_vague_query(
         self,
@@ -848,6 +797,20 @@ class ChatService:
         Returns:
             Dictionary with personalized response
         """
+        # Check if query is actually specific enough despite being classified as vague
+        # This is a basic heuristic check and supplements the LLM-based classification
+        specific_indicators = ["Harry Potter", "J.K. Rowling", "Stephen King", "Tolkien", "Game of Thrones", 
+                               "fantasy", "science fiction", "romance", "thriller", "mystery", 
+                               "biography", "lập trình", "phiêu lưu", "trinh thám"]
+                               
+        for indicator in specific_indicators:
+            if indicator.lower() in query_text.lower():
+                return {
+                    "success": True,
+                    "response_type": "specific_enough",
+                    "content": "Query contains specific terms. Proceed with direct search.",
+                    "has_user_history": False
+                }
         conn = self.get_db_conn()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
@@ -920,7 +883,14 @@ class ChatService:
                 system_prompt = """
                 You are a friendly book recommendation assistant speaking with a new user.
                 The user has given a vague query without specific preferences.
-                Ask 2-3 clarifying questions about their reading preferences:
+                
+                IMPORTANT: Before asking clarifying questions, check if the query already contains specific book titles, authors, or genres.
+                If the query mentions specific titles like "Harry Potter" or specific authors, you should NOT ask clarifying questions.
+                Instead, provide recommendations based on those specific titles or authors.
+                
+                Only ask clarifying questions when the query is truly vague (e.g., "recommend me books", "what should I read?").
+                
+                If clarification is needed, ask 2-3 questions about:
                 - Favorite genres
                 - Recent books they've enjoyed
                 - Preferred themes or topics
@@ -952,139 +922,84 @@ class ChatService:
 
     # Google Custom Search Methods
     async def _google_search_books(self, search_query: str) -> Dict:
-        """Search for books using Google Custom Search API as fallback."""
+        """Search for information using Google Custom Search API as fallback.
+        This implementation simply returns search results and scraped content 
+        without attempting to format it as book records.
+        """
         try:
-            # Enhanced search query for books
-            book_search_query = f"books {search_query} site:amazon.com OR site:goodreads.com OR site:google.com/books"
+            from langchain_community.utilities import GoogleSearchAPIWrapper
+            import requests
+            from bs4 import BeautifulSoup
             
-            url = "https://www.googleapis.com/customsearch/v1"
-            params = {
-                "key": settings.GOOGLE_API_KEY,
-                "cx": settings.GOOGLE_CSE_ID,
-                "q": book_search_query,
-                "num": 8,
-                "safe": "active"
+            # Enhanced search query without site restrictions
+            enhanced_query = f"books {search_query} review summary plot author"
+            
+            # Initialize Google Search
+            search = GoogleSearchAPIWrapper(
+                google_api_key=settings.GOOGLE_API_KEY,
+                google_cse_id=settings.GOOGLE_CSE_ID,
+            )
+            
+            # Run the search
+            print(f"🔍 DEBUG - Running Google search with query: {enhanced_query}")
+            search_results = search.run(enhanced_query)
+            
+            if not search_results:
+                return {"success": False, "error": "No Google search results"}
+            
+            # Web scraping function to get content from URLs
+            def scrape_web_page(url: str) -> str:
+                print(f"🔍 DEBUG - Scraping URL: {url}")
+                try:
+                    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'}
+                    response = requests.get(url, headers=headers, timeout=15)
+                    response.raise_for_status()
+                    soup = BeautifulSoup(response.content, 'html.parser')
+                    for script_or_style in soup(["script", "style", "nav", "footer", "header"]):
+                        script_or_style.decompose()
+                    text = soup.body.get_text(separator='\n', strip=True)
+                    return text[:4000]  # Limit content length
+                except Exception as e:
+                    print(f"🔍 DEBUG - Error scraping URL {url}: {e}")
+                    return f"Error reading URL {url}: {e}"
+            
+            # Extract URLs from search results
+            urls = []
+            for result in search_results.split("\n"):
+                if result.startswith("http"):
+                    urls.append(result.strip())
+            
+            # Limit to top 3 URLs to prevent excessive scraping
+            urls = urls[:3]
+            print(f"🔍 DEBUG - Found URLs to scrape: {urls}")
+            
+            # Scrape content from each URL
+            scraped_contents = []
+            for url in urls:
+                content = scrape_web_page(url)
+                if not content.startswith("Error"):
+                    scraped_contents.append({
+                        "url": url,
+                        "content": content[:2000]  # Limit content for LLM processing
+                    })
+            
+            # Return the raw search results and scraped content
+            return {
+                "success": True,
+                "google_search_results": search_results,
+                "scraped_content": scraped_contents,
+                "source": "google_search"
             }
-            
-            async with httpx.AsyncClient() as client:
-                response = await client.get(url, params=params, timeout=10.0)
-                response.raise_for_status()
                 
-                data = response.json()
-                
-                if not data.get("items"):
-                    return {"success": False, "error": "No Google search results"}
-                
-                # Process and extract book info
-                books = []
-                # print the first 5 items for debugging
-                print("Google Search Results (first 5):", data["items"][:5])
-                for item in data["items"][:5]:
-                    book = self._extract_book_from_google_result(item)
-                    if book:
-                        books.append(book)
-                
-                return {
-                    "success": True,
-                    "books": books,
-                    "source": "google_custom_search",
-                    "total_results": len(books)
-                }
-                
-        except httpx.TimeoutException:
-            logger.error("Google Search API timeout")
-            return {"success": False, "error": "Search timeout"}
+        except requests.Timeout:
+            logger.error("Google Search or website scraping timeout")
+            print(f"🔍 DEBUG - Google search timeout")
+            return {"success": False, "error": "Search or scraping timeout"}
         except Exception as e:
             logger.error(f"Google Search error: {e}")
+            print(f"🔍 DEBUG - Google search error: {e}")
             return {"success": False, "error": str(e)}
 
-    def _extract_book_from_google_result(self, item: Dict) -> Optional[Dict]:
-        """Extract book information from Google search result."""
-        try:
-            title = item.get("title", "")
-            link = item.get("link", "")
-            snippet = item.get("snippet", "")
-            
-            pagemap = item.get("pagemap", {})
-            
-            book_info = {
-                "title": self._clean_title(title),
-                "authors": self._extract_author(title, snippet),
-                "description": snippet[:200] + "..." if len(snippet) > 200 else snippet,
-                "source_url": link,
-                # "similarity_score": 0.5, # not return score here
-                "search_type": "google_search",
-                "source": "google_custom_search",
-                "isbn13": None,
-                "thumbnail": None,
-                "average_rating": None,
-                "categories": []
-            }
-            
-            # Try to extract thumbnail
-            if "cse_thumbnail" in pagemap:
-                book_info["thumbnail"] = pagemap["cse_thumbnail"][0].get("src")
-            
-            # Try to extract more metadata from metatags
-            if "metatags" in pagemap and pagemap["metatags"]:
-                metatags = pagemap["metatags"][0]
-                if "og:title" in metatags:
-                    book_info["title"] = self._clean_title(metatags["og:title"])
-                if "og:description" in metatags:
-                    book_info["description"] = metatags["og:description"]
-                if "og:image" in metatags:
-                    book_info["thumbnail"] = metatags["og:image"]
-            
-            return book_info if book_info["title"] else None
-            
-        except Exception as e:
-            logger.error(f"Error extracting book info: {e}")
-            return None
-
-    def _clean_title(self, title: str) -> str:
-        """Clean and normalize book title."""
-        if not title:
-            return ""
-            
-        # Remove common suffixes
-        title = title.replace(" - Amazon.com", "")
-        title = title.replace(" - Goodreads", "")
-        title = title.replace(" | Google Books", "")
-        title = re.sub(r" - Amazon\..*$", "", title)
-        title = re.sub(r" \| .*$", "", title)
-        
-        # Split by common separators and take first part
-        parts = title.split(" by ")
-        if len(parts) > 1:
-            return parts[0].strip()
-        
-        parts = title.split(" - ")
-        return parts[0].strip()
-
-    def _extract_author(self, title: str, snippet: str) -> str:
-        """Extract author name from title or snippet."""
-        # Try to find "by [Author Name]" pattern in title first
-        match = re.search(r" by ([^-|]+)", title)
-        if match:
-            author = match.group(1).strip()
-            # Clean up common suffixes
-            author = re.sub(r"\s*\(.*\)$", "", author)
-            return author
-        
-        # Try to find author in snippet
-        match = re.search(r"(?:by|author:?)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)", snippet, re.IGNORECASE)
-        if match:
-            return match.group(1).strip()
-        
-        # Try to find "Book Title by Author" pattern
-        match = re.search(r"by\s+([^.!?]+)", snippet, re.IGNORECASE)
-        if match:
-            author = match.group(1).strip()
-            # Take only first few words to avoid getting too much text
-            author_words = author.split()[:3]
-            return " ".join(author_words)
-        
-        return "Unknown Author"
 
     # Enhance search query for Google
     def _enhance_search_query_for_google(self, original_query: str) -> str:
@@ -1105,27 +1020,6 @@ class ChatService:
                 return f"{enhanced} {original_query}"
         
         return f"books novels {original_query}"
-
-    def _score_google_result(self, book_info: Dict) -> float:
-        """Score Google search result based on completeness."""
-        score = 0.3  # Base score for external results
-        
-        # Boost score based on data completeness
-        if book_info.get("authors") and book_info["authors"] != "Unknown Author":
-            score += 0.1
-        if book_info.get("thumbnail"):
-            score += 0.1
-        if len(book_info.get("description", "")) > 50:
-            score += 0.1
-        
-        # Boost based on source domain
-        source_url = book_info.get("source_url", "")
-        if "amazon.com" in source_url or "goodreads.com" in source_url:
-            score += 0.1
-        
-        book_info["similarity_score"] = min(score, 0.7)  # Cap at 0.7
-        return book_info
-
 
     async def process_chat_message_with_rag(
         self, 
@@ -1510,7 +1404,6 @@ class ChatService:
                     semantic_query = query_analysis.get("semantic_query", latest_user_message)
                     filters = query_analysis.get("structured_filters", {})
                     sort_by = query_analysis.get("sort_by", "relevance")
-                    comparison_items = query_analysis.get("comparison_items", [])
                     
                     # Define tools based on query type
                     tools = [
@@ -1562,41 +1455,45 @@ class ChatService:
                         }
                     ]
                     
-                    # Add comparison tool if needed
-                    if query_type == "comparison":
-                        tools.append({
-                            "type": "function",
-                            "function": {
-                                "name": "compare_books",
-                                "description": "Compare two or more specific books in detail",
-                                "parameters": {
-                                    "type": "object",
-                                    "properties": {
-                                        "books": {"type": "array", "items": {"type": "string"}, "description": "Book titles to compare"},
-                                        "criteria": {"type": "string", "description": "Aspect to focus on in the comparison"}
-                                    },
-                                    "required": ["books"]
-                                }
-                            }
-                        })
-                    
                     # Select appropriate system prompt based on query type
                     system_prompts = {
                         "genre": """You are a book recommendation expert. The user is asking for books in a specific genre.
-Use hybrid_search_books with appropriate genre filters to find relevant books. Respond in the language of the user's query.""",
+Use hybrid_search_books with appropriate genre filters to find relevant books. Respond in the language of the user's query.
+DO NOT compare books with each other. If the user asks to compare books, politely inform them that you cannot provide comparisons, but you can offer information about individual books.""",
                         
                         "author": """You are a book recommendation expert. The user is asking about books by a specific author.
-Use hybrid_search_books with the author filter to find all books by this author. Respond in the language of the user's query.""",
+Use hybrid_search_books with the author filter to find all books by this author. Respond in the language of the user's query.
+DO NOT compare books with each other. If the user asks to compare books, politely inform them that you cannot provide comparisons, but you can offer information about individual books.""",
                         
                         "time_based": """You are a book recommendation expert. The user is asking for books from a specific time period.
-Use hybrid_search_books with year filters to find books published in that timeframe. Respond in the language of the user's query.""",
+Use hybrid_search_books with year filters to find books published in that timeframe. Respond in the language of the user's query.
+DO NOT compare books with each other. If the user asks to compare books, politely inform them that you cannot provide comparisons, but you can offer information about individual books.""",
                         
-                        "comparison": """You are a book comparison expert. The user wants to compare specific books.
-Use compare_books to perform a detailed comparison between these titles. Respond in the language of the user's query.""",
+                        "topic": """You are a book recommendation expert. The user is asking for books on a specific topic or theme.
+Use semantic_search_books to find books related to this topic. Respond in the language of the user's query.
+DO NOT compare books with each other. If the user asks to compare books, politely inform them that you cannot provide comparisons, but you can offer information about individual books.""",
                         
-                        "vague": """You are a friendly book recommendation assistant. The user's query is vague.
-Ask clarifying questions about genres they enjoy, recent books they've liked, or specific interests.
-Respond in the language of the user's query."""
+                        "vague": """You are a friendly book recommendation assistant. 
+
+IMPORTANT: First determine if the query actually needs clarification:
+1. If the query mentions specific book titles, series names, or author names (like "Harry Potter", "Nguyễn Nhật Ánh", etc.):
+   - DO NOT ask clarifying questions
+   - Proceed directly with semantic_search_books using those specific terms
+   - Example: For "Cho tôi 1 số sách series Harry Potter đi" - search directly for "Harry Potter series books"
+
+2. Only ask clarifying questions when:
+   - The query is genuinely vague (e.g., "recommend me some books", "good books to read")
+   - No specific titles, authors, genres, or topics are mentioned
+   - You truly need more information to make relevant recommendations
+
+When clarification IS needed:
+- Ask about genres they enjoy
+- Ask about recent books they've liked
+- Ask about specific interests or themes
+
+DO NOT compare books with each other. If the user asks to compare books (e.g., "Which is better, Book A or Book B?"), politely inform them that you cannot provide comparisons, but you can offer information about individual books.
+
+Always respond in the language of the user's query."""
                     }
                     
                     system_prompt = system_prompts.get(
@@ -1606,7 +1503,6 @@ Respond in the language of the user's query."""
 When the user asks for book recommendations, use the appropriate search tool:
 - For general requests, use semantic_search_books
 - For requests with specific filters (author, year, genre), use hybrid_search_books
-- For comparing books, use compare_books
 
 The system can search for all types of books including: fiction, non-fiction, cookbooks, textbooks, children's books, technical books, etc.
 Always try to help by calling the appropriate tool."""
@@ -1621,6 +1517,7 @@ Rules:
 - When generating the `query` parameter for the tool, you MUST:
   * Not copy the user's question literally.
   * Extract the main genres, themes, styles, or keywords from the user's request.
+- DO NOT answer questions that ask you to compare books with each other. Inform the user politely that you cannot compare books, but you can provide information about individual books.
   * Convert them into short English tags separated by commas.
   * Example: 
       User: "Sách giống Harry Potter"
@@ -1722,35 +1619,6 @@ Rules:
                             sort_by,
                             limit
                         )
-                        
-                    elif function_name == "compare_books":
-                        # Process book comparison
-                        books_to_compare = params_dict.get("books", [])
-                        criteria = params_dict.get("criteria", "general")
-                        
-                        print(f"🔍 DEBUG - Book comparison - books: {books_to_compare}, criteria: {criteria}")
-                        logger.info(f"🔍 Comparing books: {books_to_compare}")
-                        
-                        comparison_result = await self._handle_comparison_query(
-                            items_to_compare=books_to_compare,
-                            comparison_criteria=criteria
-                        )
-                        
-                        # For comparison queries, use different result structure
-                        if comparison_result.get("success", False):
-                            search_results = {
-                                "success": True,
-                                "comparison_result": comparison_result.get("comparison_result"),
-                                "books": comparison_result.get("books_compared", [])
-                            }
-                        else:
-                            # Fallback to semantic search if comparison fails
-                            search_query = " ".join(books_to_compare)
-                            search_results = await search_service.semantic_search_v2(
-                                query=search_query, 
-                                limit=10,
-                                threshold=0.5
-                            )
                     else:
                         # Unknown tool
                         logger.warning(f"Unknown tool function: {function_name}")
@@ -1823,10 +1691,10 @@ Rules:
                     print(f"🔍 DEBUG - Combined results created with {len(combined_results.get('books', []))} books")
                     logger.info(f"🔍 Combined results initialized with {len(combined_results.get('books', []))} books")
 
-                    # Fallback to Google Search if similarity < 0.75 or too few results
-                    # if max_similarity < 0.75 or len(local_books) < 2:
-                    if max_similarity < 0.7:
-                        logger.info(f"🔍 Low similarity ({max_similarity:.3f}), trying Google Search fallback")
+                    # Fallback to Google Search if similarity is low, too few results, or no results at all
+                    # The conditions for using Google Search fallback have been expanded
+                    if max_similarity < 0.8 or len(local_books) < 2:
+                        logger.info(f"🔍 Using Google Search fallback: max_similarity={max_similarity:.3f}, local_books_count={len(local_books)}")
                         
                         try:
                             # Check if Google API keys are configured
@@ -1835,23 +1703,18 @@ Rules:
                                 enhanced_query = self._enhance_search_query_for_google(search_query)
                                 google_results = await self._google_search_books(enhanced_query)
                                 
-                                if google_results.get("success") and google_results.get("books"):
-                                    # Score Google results
-                                    google_books = []
-                                    for book in google_results["books"]:
-                                        scored_book = self._score_google_result(book)
-                                        google_books.append(scored_book)
-                                    
-                                    # Combine results
+                                if google_results.get("success"):
+                                    # Add Google results directly to combined results
                                     combined_results = {
-                                        "books": local_books + google_books[:3],  # Max 3 Google results
+                                        "books": local_books,
                                         "local_count": len(local_books),
-                                        "external_count": len(google_books[:3])
+                                        "google_search_results": google_results.get("google_search_results", ""),
+                                        "scraped_content": google_results.get("scraped_content", [])
                                     }
                                     
                                     fallback_used = True
                                     sources = ["semantic_local", "google_search"]
-                                    logger.info(f"✅ Google Search found {len(google_books)} additional books")
+                                    logger.info(f"✅ Google Search fallback executed successfully")
                                 else:
                                     logger.warning("❌ Google Search fallback failed")
                             else:
@@ -1865,16 +1728,8 @@ Rules:
                         "tool_calls": response.choices[0].message.tool_calls
                     })
                     
-                    # For comparison queries, include the comparison result directly
-                    if function_name == "compare_books" and "comparison_result" in search_results:
-                        tool_content = {
-                            "success": True,
-                            "comparison_result": search_results["comparison_result"],
-                            "books": search_results.get("books", [])
-                        }
-                    else:
-                        # For search queries, use combined_results
-                        tool_content = combined_results
+                    # For search queries, use combined_results
+                    tool_content = combined_results
                     
                     payloadMessages.append({
                         "role": "tool", 
@@ -1885,22 +1740,27 @@ Rules:
                     logger.info(f"🔍 Making second LLM call with tool results")
                     
                     # Add special instructions based on query type
-                    if query_type == "comparison" and "comparison_result" in search_results:
-                        payloadMessages.append({
-                            "role": "system",
-                            "content": "Present the comparison results in a structured, easy-to-read format. Focus on the differences and similarities between the books."
-                        })
-                    elif query_type == "vague":
-                        # For vague queries, personalize based on user if possible
-                        try:
-                            vague_response = await self._handle_vague_query(user_id, latest_user_message)
-                            if vague_response.get("success") and vague_response.get("content"):
-                                payloadMessages.append({
-                                    "role": "system",
-                                    "content": f"The user's query is vague. Use this personalized response: {vague_response.get('content')}"
-                                })
-                        except Exception as vague_error:
-                            logger.error(f"Error handling vague query: {vague_error}")
+                    if query_type == "vague":
+                        # Check if the query is specific enough despite being classified as vague
+                        is_specific_enough = query_analysis.get("is_specific_enough", False)
+                        
+                        if not is_specific_enough:
+                            # For truly vague queries, personalize based on user if possible
+                            try:
+                                vague_response = await self._handle_vague_query(user_id, latest_user_message)
+                                if vague_response.get("success") and vague_response.get("content"):
+                                    payloadMessages.append({
+                                        "role": "system",
+                                        "content": f"The user's query is vague. Use this personalized response: {vague_response.get('content')}"
+                                    })
+                            except Exception as vague_error:
+                                logger.error(f"Error handling vague query: {vague_error}")
+                        else:
+                            # Query is actually specific enough despite being classified as "vague" type
+                            payloadMessages.append({
+                                "role": "system",
+                                "content": "Although this query has a vague classification, it contains specific enough information to provide direct recommendations without asking clarification questions. Provide recommendations based on the search results."
+                            })
                     
                     
                     response = completion(
@@ -1922,34 +1782,40 @@ Rules:
                         print(f"🔍 DEBUG - Message content length: {len(message.content) if message.content else 'None/0'}")
                     
                     # Log final results based on query type
-                    if query_type == "comparison" and "comparison_result" in search_results:
-                        # For comparison queries, use the comparison_result
-                        print(f"🔍 DEBUG - Final comparison response ready")
-                        logger.info(f"📚 Book comparison result prepared")
-                        
-                        # Extract response content safely
-                        response_content = None
-                        if hasattr(response, 'choices') and len(response.choices) > 0:
-                            response_content = response.choices[0].message.content
-                        
-                        if not response_content:
-                            print(f"🔍 DEBUG ERROR - No comparison response content found, using fallback")
-                            response_content = "Xin lỗi, tôi không thể so sánh những cuốn sách này lúc này. Vui lòng thử lại."
-                        
-                        return {
-                            "success": True,
-                            "response": response_content,
-                            "context_books": search_results.get("books", []),
-                            "query_type": "comparison",
-                            "search_query": None,  # No direct search query for comparisons
-                            "comparison_items": comparison_items
-                        }
-                    else:
+
                         # For regular searches, use combined_results
                         final_books = combined_results.get("books", [])
                         print(f"🔍 DEBUG - Final response ready with {len(final_books)} books")
-                        logger.info(f"📚 Final combined results: {len(final_books)} books")
-                        logger.info(f"📚 Sample book: {final_books[0] if final_books else 'No books'}")
+                        
+                        # If Google search was used, add special prompt to help LLM handle the raw data
+                        if fallback_used and "google_search_results" in combined_results:
+                            payloadMessages.append({
+                                "role": "system",
+                                "content": """You're now receiving raw Google search results and scraped web content 
+                                because the local database didn't have sufficient information about the user's query. 
+                                Please extract relevant book information from these results and format it for the user. 
+                                Focus especially on finding books by the specific author or matching the specific criteria 
+                                in the user's query. If you can identify book titles, authors, and descriptions from the search results,
+                                present them in a clear, structured format."""
+                            })
+                            
+                            # Make an additional call with the enhanced instructions for Google results
+                            response = completion(
+                                model="gemini/gemini-2.0-flash",
+                                messages=payloadMessages,
+                                tools=tools,
+                                tool_choice="auto"
+                            )
+                            
+                            logger.info(f"🔍 Made additional LLM call to process Google search results")
+                            print(f"🔍 DEBUG - Made additional LLM call for Google search processing")
+                        
+                        # For Google search results, we use a different logging message
+                        if fallback_used:
+                            logger.info(f"📚 Book search with Google fallback prepared")
+                        else:
+                            logger.info(f"📚 Final combined results: {len(final_books)} books")
+                            logger.info(f"📚 Sample book: {final_books[0] if final_books else 'No books'}")
                         
                         # Extract response content safely
                         response_content = None
@@ -1973,7 +1839,8 @@ Rules:
                             context_msg = "Dựa trên xác nhận của bạn, đây là kết quả tìm kiếm cụ thể hơn:\n\n"
                             response_content = context_msg + response_content
                         
-                        return {
+                        # Prepare return context
+                        return_context = {
                             "success": True,
                             "response": response_content,
                             "context_books": combined_results.get("books", []),
@@ -1985,6 +1852,13 @@ Rules:
                             "filters_applied": filters if function_name == "hybrid_search_books" else None,
                             "is_follow_up": is_follow_up
                         }
+                        
+                        # Add Google search specific data if available
+                        if fallback_used and "google_search_results" in combined_results:
+                            return_context["google_search_results"] = combined_results.get("google_search_results", "")
+                            # We don't include the full scraped content to save space
+                        
+                        return return_context
                 # No tool call was made - likely a conversation or greeting
                 response_content = response.choices[0].message.content if (hasattr(response, 'choices') and len(response.choices) > 0 and response.choices[0].message.content) else "Xin lỗi, tôi không thể tạo phản hồi lúc này."
                 
@@ -2027,99 +1901,7 @@ Rules:
             print(f"🔍 DEBUG - Closing database connection")
             conn.close()
         
-    async def _get_recent_conversation_context(self, session_id: str) -> List[Dict[str, Any]]:
-        """
-        Get recent conversation context for better response generation.
-        
-        Args:
-            session_id: Chat session ID
-            
-        Returns:
-            List of recent messages
-        """
-        conn = self.get_db_conn()
-        if not conn:
-            return []
-        
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT message_type AS role, message_content AS content, created_at
-                    FROM chat_messages_bert_base
-                    WHERE session_id = %s
-                    ORDER BY created_at DESC
-                    LIMIT %s
-                    """,
-                    (session_id, settings.CHAT_CONTEXT_WINDOW)
-                )
-                
-                messages = []
-                for row in cur.fetchall():
-                    messages.append({
-                        "role": row[0],
-                        "content": row[1],
-                        "timestamp": row[2]
-                    })
-                
-                # Reverse to get chronological order
-                return list(reversed(messages))
-                
-        except Exception as e:
-            logger.error(f"❌ Error getting conversation context: {e}")
-            return []
-        finally:
-            conn.close()
     
-    async def _generate_contextual_response(
-        self,
-        user_message: str,
-        context_books: List[Dict[str, Any]],
-        conversation_context: List[Dict[str, Any]]
-    ) -> str:
-        """
-        Generate a contextual response based on books and conversation history.
-        
-        Args:
-            user_message: User's current message
-            context_books: Relevant books found via search
-            conversation_context: Recent conversation history
-            
-        Returns:
-            Generated response string
-        """
-        # This is a simplified response generation
-        # In a real implementation, you would integrate with an LLM like GPT, Claude, etc.
-        
-        if context_books:
-            # Generate response with book recommendations
-            book_titles = [book.get('title', '') for book in context_books[:3]]
-            response = f"Dựa trên yêu cầu của bạn, tôi có thể đề xuất những cuốn sách sau:\n\n"
-            
-            for i, book in enumerate(context_books[:3], 1):
-                title = book.get('title', 'Không rõ tiêu đề')
-                authors = book.get('authors', 'Không rõ tác giả')
-                rating = book.get('average_rating', 0)
-                description = book.get('description', '')[:150] + "..." if book.get('description') else "Không có mô tả"
-                
-                response += f"{i}. **{title}** - {authors}\n"
-                if rating > 0:
-                    response += f"   ⭐ Đánh giá: {rating:.1f}/5\n"
-                response += f"   📖 {description}\n\n"
-            
-            response += "Bạn có muốn tôi cung cấp thêm thông tin về cuốn sách nào không?"
-            
-        else:
-            # Generate general response
-            if any(keyword in user_message.lower() for keyword in ["xin chào", "hello", "hi", "chào"]):
-                response = "Xin chào! Tôi là trợ lý AI chuyên về sách. Tôi có thể giúp bạn tìm kiếm, đề xuất sách phù hợp với sở thích của bạn. Bạn đang tìm loại sách gì?"
-            elif any(keyword in user_message.lower() for keyword in ["cảm ơn", "thank", "thanks"]):
-                response = "Rất vui được giúp bạn! Nếu bạn cần thêm đề xuất sách hoặc có câu hỏi gì khác, đừng ngần ngại hỏi tôi nhé!"
-            else:
-                response = "Tôi hiểu bạn đang quan tâm đến sách. Tôi có thể giúp bạn tìm kiếm sách theo thể loại, tác giả, hoặc chủ đề mà bạn yêu thích. Bạn có thể chia sẻ thêm về loại sách bạn muốn đọc không?"
-        
-        return response
-
 # Dependency to inject the ChatService
 def get_chat_service():
     """
