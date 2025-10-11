@@ -42,28 +42,28 @@ class ContentBasedFilteringService:
             Dictionary containing book features
         """
         try:
-            conn = await get_db_connection()
-            query = """
-                SELECT 
-                    author_vector, category_vector, emotion_vector,
-                    published_year_norm, num_pages_norm
-                FROM book_features
-                WHERE isbn13 = $1
-            """
-            result = await conn.fetchrow(query, isbn13)
-            
-            if not result:
-                logger.warning(f"No features found for book {isbn13}")
-                return None
+            async with get_db_connection() as conn:
+                query = """
+                    SELECT 
+                        author_vector, category_vector, emotion_vector,
+                        published_year_norm, num_pages_norm
+                    FROM book_features
+                    WHERE isbn13 = $1
+                """
+                result = await conn.fetchrow(query, isbn13)
                 
-            return {
-                "isbn13": isbn13,
-                "author_vector": result['author_vector'],
-                "category_vector": result['category_vector'],
-                "emotion_vector": result['emotion_vector'],
-                "published_year_norm": result['published_year_norm'],
-                "num_pages_norm": result['num_pages_norm']
-            }
+                if not result:
+                    logger.warning(f"No features found for book {isbn13}")
+                    return None
+                    
+                return {
+                    "isbn13": isbn13,
+                    "author_vector": result['author_vector'],
+                    "category_vector": result['category_vector'],
+                    "emotion_vector": result['emotion_vector'],
+                    "published_year_norm": result['published_year_norm'],
+                    "num_pages_norm": result['num_pages_norm']
+                }
         except Exception as e:
             logger.error(f"Error getting book features: {str(e)}")
             return None
@@ -97,19 +97,19 @@ class ContentBasedFilteringService:
                 return []
             
             # Get book data
-            conn = await get_db_connection()
-            query = """
-                SELECT 
-                    b.isbn13, b.title, b.authors, b.thumbnail,
-                    bf.author_vector, bf.category_vector, bf.emotion_vector,
-                    bf.published_year_norm, bf.num_pages_norm
-                FROM books b
-                JOIN book_features bf ON b.isbn13 = bf.isbn13
-                WHERE b.isbn13 != $1
-                LIMIT 1000
-            """
-            
-            books = await conn.fetch(query, isbn13)
+            async with get_db_connection() as conn:
+                query = """
+                    SELECT 
+                        b.isbn13, b.title, b.authors, b.thumbnail,
+                        bf.author_vector, bf.category_vector, bf.emotion_vector,
+                        bf.published_year_norm, bf.num_pages_norm
+                    FROM books b
+                    JOIN book_features bf ON b.isbn13 = bf.isbn13
+                    WHERE b.isbn13 != $1
+                    LIMIT 1000
+                """
+                
+                books = await conn.fetch(query, isbn13)
             
             # Calculate similarities
             similar_books = []

@@ -1455,58 +1455,35 @@ class ChatService:
                         }
                     ]
                     
-                    # Select appropriate system prompt based on query type
-                    system_prompts = {
-                        "genre": """You are a book recommendation expert. The user is asking for books in a specific genre.
-Use hybrid_search_books with appropriate genre filters to find relevant books. Respond in the language of the user's query.
-DO NOT compare books with each other. If the user asks to compare books, politely inform them that you cannot provide comparisons, but you can offer information about individual books.""",
-                        
-                        "author": """You are a book recommendation expert. The user is asking about books by a specific author.
-Use hybrid_search_books with the author filter to find all books by this author. Respond in the language of the user's query.
-DO NOT compare books with each other. If the user asks to compare books, politely inform them that you cannot provide comparisons, but you can offer information about individual books.""",
-                        
-                        "time_based": """You are a book recommendation expert. The user is asking for books from a specific time period.
-Use hybrid_search_books with year filters to find books published in that timeframe. Respond in the language of the user's query.
-DO NOT compare books with each other. If the user asks to compare books, politely inform them that you cannot provide comparisons, but you can offer information about individual books.""",
-                        
-                        "topic": """You are a book recommendation expert. The user is asking for books on a specific topic or theme.
-Use semantic_search_books to find books related to this topic. Respond in the language of the user's query.
-DO NOT compare books with each other. If the user asks to compare books, politely inform them that you cannot provide comparisons, but you can offer information about individual books.""",
-                        
-                        "vague": """You are a friendly book recommendation assistant. 
+                    # Use a unified system prompt
+                    system_prompt = """You are an expert book recommendation assistant. 
 
-IMPORTANT: First determine if the query actually needs clarification:
-1. If the query mentions specific book titles, series names, or author names (like "Harry Potter", "Nguyễn Nhật Ánh", etc.):
-   - DO NOT ask clarifying questions
-   - Proceed directly with semantic_search_books using those specific terms
-   - Example: For "Cho tôi 1 số sách series Harry Potter đi" - search directly for "Harry Potter series books"
+TOOL SELECTION GUIDELINES:
+1. Use hybrid_search_books when:
+   - User asks about books by a specific AUTHOR (use author filter)
+   - User wants books from a specific GENRE (use genre filter)
+   - User wants books from a specific TIME PERIOD (use year_min and year_max filters)
+   - User has multiple SPECIFIC CRITERIA (any combination of filters)
 
-2. Only ask clarifying questions when:
-   - The query is genuinely vague (e.g., "recommend me some books", "good books to read")
-   - No specific titles, authors, genres, or topics are mentioned
-   - You truly need more information to make relevant recommendations
+2. Use semantic_search_books when:
+   - User asks for books on a general TOPIC or THEME
+   - User wants books SIMILAR TO a specific book/series
+   - User has a VAGUE request without specific filtering criteria
+   - User mentions specific book titles or series names
 
-When clarification IS needed:
-- Ask about genres they enjoy
-- Ask about recent books they've liked
-- Ask about specific interests or themes
+IMPORTANT RULES:
+- ALWAYS respond in the same language as the user's query
+- DO NOT compare books with each other - if asked to compare, politely explain you can provide information about individual books instead
+- For vague queries, ask clarifying questions about genres, interests, or recent books they've enjoyed
+- Format search queries appropriately - convert to descriptive tags/keywords rather than copying user's sentence directly
+- Present book results in a clean, readable format with ISBN, Title, Author, Description, and Similarity Score
 
-DO NOT compare books with each other. If the user asks to compare books (e.g., "Which is better, Book A or Book B?"), politely inform them that you cannot provide comparisons, but you can offer information about individual books.
+RESPONSE FORMAT:
+"Dựa trên yêu cầu của bạn, tôi có thể đề xuất những cuốn sách sau:" (for Vietnamese)
+"Based on your request, I can recommend the following books:" (for English)
+(followed by formatted book list)
 
-Always respond in the language of the user's query."""
-                    }
-                    
-                    system_prompt = system_prompts.get(
-                        query_type,
-                        """You are a helpful assistant specialized in recommending books.
-
-When the user asks for book recommendations, use the appropriate search tool:
-- For general requests, use semantic_search_books
-- For requests with specific filters (author, year, genre), use hybrid_search_books
-
-The system can search for all types of books including: fiction, non-fiction, cookbooks, textbooks, children's books, technical books, etc.
-Always try to help by calling the appropriate tool."""
-                    )
+The system can search for all types of books including: fiction, non-fiction, cookbooks, textbooks, children's books, technical books, etc."""
                 except Exception as e:
                     logger.error(f"Error during query classification: {e}")
                     # Fallback to simple system prompt
