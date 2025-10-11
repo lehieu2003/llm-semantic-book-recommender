@@ -5,14 +5,28 @@ from datetime import datetime
 from app.core.database import get_db_connection
 from app.schemas.book import Book
 from sklearn.metrics.pairwise import cosine_similarity
-
+import psycopg
+from app.core.config import settings
 logger = logging.getLogger(__name__)
+import ast
 
 class ContentBasedFilteringService:
     """
     Service for content-based book recommendations using book features.
     """
-    
+    def get_db_conn(self):
+        """Get database connection."""
+        try:
+            return psycopg.connect(
+                host=settings.DB_HOST,
+                dbname=settings.DB_NAME,
+                user=settings.DB_USER,
+                password=settings.DB_PASS,
+                port=settings.DB_PORT
+            )
+        except Exception as e:
+            print(f"❌ Error connecting to DB: {e}")
+            return None
     def __init__(self):
         """Initialize the content-based filtering service."""
         pass
@@ -168,9 +182,6 @@ class ContentBasedFilteringService:
     
     async def get_personalized_recommendations(
         self, user_id: str, limit: int = 10, 
-        author_weight: float = 1.0,
-        category_weight: float = 2.0,
-        emotion_weight: float = 3.0
     ) -> List[Dict[str, Any]]:
         """
         Get personalized book recommendations for a user based on their reading history.
@@ -181,113 +192,77 @@ class ContentBasedFilteringService:
             author_weight: Weight for author similarity
             category_weight: Weight for category similarity
             emotion_weight: Weight for emotion similarity
-            
-        Returns:
-            List of recommended books with similarity scores
-        """
+            Returns:
+                List of recommended books with similarity scores
+            """
         try:
-            conn = await get_db_connection()
-            
-            # Get user's read books
-            query = """
-                SELECT b.isbn13, r.rating
-                FROM ratings r
-                JOIN books b ON r.isbn13 = b.isbn13
-                WHERE r.user_id = $1
-                ORDER BY r.rating DESC, r.updated_at DESC
-            """
-            
-            user_books = await conn.fetch(query, user_id)
-            
-            if not user_books:
-                logger.warning(f"No rated books found for user {user_id}")
+            conn = self.get_db_conn()
+            if not conn:
+                logger.error("Database connection failed")
                 return []
-            
-            # Get all book features
-            query = """
-                SELECT 
-                    b.isbn13, b.title, b.authors, b.thumbnail, b.description,
-                    bf.author_vector, bf.category_vector, bf.emotion_vector,
-                    bf.published_year_norm, bf.num_pages_norm
-                FROM books b
-                JOIN book_features bf ON b.isbn13 = bf.isbn13
-                LIMIT 5000
-            """
-            
-            all_books = await conn.fetch(query)
-            
-            # Create dictionaries for faster lookups
-            book_features = {}
-            for book in all_books:
-                book_features[book['isbn13']] = {
-                    "author_vector": np.array(book['author_vector']),
-                    "category_vector": np.array(book['category_vector']),
-                    "emotion_vector": np.array(book['emotion_vector']),
-                    "published_year_norm": book['published_year_norm'],
-                    "num_pages_norm": book['num_pages_norm'],
-                    "title": book['title'],
-                    "authors": book['authors'],
-                    "thumbnail": book['thumbnail'],
-                    "description": book['description']
-                }
-            
-            # Calculate user profile based on weighted average of book features
-            user_profile = self._calculate_user_profile(user_books, book_features)
-            if not user_profile:
-                logger.warning(f"Could not calculate user profile for user {user_id}")
-                return []
-            
-            # Calculate similarity of all books to user profile
-            recommended_books = []
-            user_rated_isbns = {book['isbn13'] for book in user_books}
-            
-            for isbn13, features in book_features.items():
-                # Skip books the user has already rated
-                if isbn13 in user_rated_isbns:
-                    continue
-                
-                # Calculate similarity to user profile
-                author_sim = self._cosine_similarity(
-                    user_profile['author_vector'],
-                    features['author_vector']
-                ) * author_weight
-                
-                category_sim = self._cosine_similarity(
-                    user_profile['category_vector'],
-                    features['category_vector']
-                ) * category_weight
-                
-                emotion_sim = self._cosine_similarity(
-                    user_profile['emotion_vector'],
-                    features['emotion_vector']
-                ) * emotion_weight
-                
-                # Calculate total weighted similarity
-                total_weight = author_weight + category_weight + emotion_weight
-                total_sim = (author_sim + category_sim + emotion_sim) / total_weight
-                
-                recommended_books.append({
-                    "isbn13": isbn13,
-                    "title": features['title'],
-                    "authors": features['authors'],
-                    "thumbnail": features['thumbnail'],
-                    "description": features['description'],
-                    "similarity": float(total_sim),
-                    "feature_scores": {
-                        "author_similarity": float(author_sim / author_weight),
-                        "category_similarity": float(category_sim / category_weight),
-                        "emotion_similarity": float(emotion_sim / emotion_weight)
-                    }
-                })
-            
-            # Sort by similarity and return top results
-            recommended_books.sort(key=lambda x: x['similarity'], reverse=True)
-            return recommended_books[:limit]
-            
+            with conn.cursor() as cur:
+                query = """
+                    SELECT b.isbn13, b.embedding
+                    FROM favorites f
+                    JOIN book_embeddings_v2 b ON f.isbn13 = b.isbn13
+                    WHERE f.user_id = %s
+                    ORDER BY f.updated_at DESC
+                """
+                cur.execute(query, (user_id,))
+                rows = cur.fetchall()
+                if not rows:
+                    logger.warning(f"No favorite books found for user {user_id}")
+                    return []
+                print("Embedding sample:", type(rows[0][1]), len(rows[0][1]), rows[0][1][:5])
+
+                avg_embedding = self.average_embedding(rows)
+                if avg_embedding is None:
+                    logger.warning(f"No valid embeddings to calculate average for user {user_id}")
+                    return []  
+                query = """
+                   SELECT b.isbn13, b.title, b.authors, b.thumbnail, 1 - (be.embedding <=> %s::vector) AS score
+                    FROM book_embeddings_v2 be
+                    JOIN books b ON be.isbn13 = b.isbn13
+                    ORDER BY be.embedding <=> %s::vector
+                    LIMIT %s
+                """             
+                cur.execute(query, (avg_embedding,avg_embedding, limit))
+                rows = cur.fetchall()
+                if not rows:
+                    logger.warning(f"No recommendations found for user {user_id}")
+                    return []
+                columns = [desc[0] for desc in cur.description]  # lấy tên cột
+                rows_dict = [dict(zip(columns, row)) for row in rows]
+                return rows_dict
+
         except Exception as e:
             logger.error(f"Error getting personalized recommendations: {str(e)}")
             return []
-    
+
+    def average_embedding(self, rows):
+        embeddings = []
+
+        for row in rows:
+            emb = row[1]
+            if emb is None:
+                continue
+            if isinstance(emb, str):
+                try:
+                    emb = ast.literal_eval(emb)  # Convert string to list[float]
+                except Exception as e:
+                    print(f"⚠️ Failed to parse embedding: {e}")
+                    continue
+            # Ép kiểu chắc chắn về float
+            emb = [float(x) for x in emb]
+            embeddings.append(emb)
+
+        if not embeddings:
+            return None
+
+        embeddings_array = np.array(embeddings, dtype=float)
+        avg_vector = np.mean(embeddings_array, axis=0)
+        return avg_vector.tolist()
+
     def _calculate_user_profile(self, user_books, book_features):
         """
         Calculate user profile based on weighted average of book features.

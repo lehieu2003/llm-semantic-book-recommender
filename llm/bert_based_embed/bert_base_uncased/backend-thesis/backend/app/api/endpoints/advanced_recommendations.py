@@ -65,22 +65,16 @@ async def get_content_based_recommendations(
 @router.get("/content-based/user", response_model=ContentBasedResponse)
 async def get_content_based_user_recommendations(
     limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
-    author_weight: float = Query(1.0, ge=0, le=5, description="Weight for author similarity"),
-    category_weight: float = Query(2.0, ge=0, le=5, description="Weight for category similarity"),
-    emotion_weight: float = Query(3.0, ge=0, le=5, description="Weight for emotional content similarity"),
+
     content_service: ContentBasedFilteringService = Depends(get_content_based_service),
     current_user: User = Depends(get_current_user)
 ):
     """
     Get content-based book recommendations based on user's reading history.
     """
-    # Get personalized recommendations
     recommendations = await content_service.get_personalized_recommendations(
-        user_id=str(current_user.id),
+        user_id=str(current_user['user_id']),
         limit=limit,
-        author_weight=author_weight,
-        category_weight=category_weight,
-        emotion_weight=emotion_weight
     )
     
     if not recommendations:
@@ -91,22 +85,11 @@ async def get_content_based_user_recommendations(
         )
     
     # Convert to BookRecommendationItem list
-    recommendation_items = []
-    for book in recommendations:
-        recommendation_items.append(BookRecommendationItem(
-            isbn13=book['isbn13'],
-            title=book['title'],
-            author=book['authors'],
-            image_url=book['thumbnail'],
-            similarity_score=book['similarity'],
-            source="content-based-user",
-            is_content_based=True,
-            feature_scores=book.get('feature_scores', {})
-        ))
+ 
     
     return ContentBasedResponse(
         success=True,
-        similar_books=recommendation_items
+        similar_books=recommendations
     )
 
 @router.get("/collaborative/item/{isbn13}", response_model=CollaborativeResponse)
