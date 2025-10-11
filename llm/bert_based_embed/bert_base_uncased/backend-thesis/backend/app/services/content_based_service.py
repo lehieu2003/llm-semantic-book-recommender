@@ -220,13 +220,15 @@ class ContentBasedFilteringService:
                     logger.warning(f"No valid embeddings to calculate average for user {user_id}")
                     return []  
                 query = """
-                   SELECT b.isbn13, b.title, b.authors, b.thumbnail, 1 - (be.embedding <=> %s::vector) AS score
+                   SELECT b.isbn13, b.title, b.authors, b.thumbnail, 
+                          1 - (be.embedding <=> %s::vector) AS score,
+                          COALESCE(b.average_rating, 0) AS rating
                     FROM book_embeddings_v2 be
                     JOIN books b ON be.isbn13 = b.isbn13
                     ORDER BY be.embedding <=> %s::vector
                     LIMIT %s
                 """             
-                cur.execute(query, (avg_embedding,avg_embedding, limit))
+                cur.execute(query, (avg_embedding, avg_embedding, limit))
                 rows = cur.fetchall()
                 if not rows:
                     logger.warning(f"No recommendations found for user {user_id}")
