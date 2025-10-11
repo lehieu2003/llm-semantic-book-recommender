@@ -54,9 +54,10 @@ async def get_ratings_by_book(
     """
     Get all ratings for a specific book.
     
-    Returns ratings with pagination support, along with average rating and total count.
+    Returns ratings with pagination support, along with average rating, total count,
+    and user details (username, avatar, email).
     """
-    result = await rating_service.get_book_ratings(
+    result = await rating_service.get_book_ratings_with_user_details(
         isbn13=isbn13,
         limit=limit,
         offset=offset

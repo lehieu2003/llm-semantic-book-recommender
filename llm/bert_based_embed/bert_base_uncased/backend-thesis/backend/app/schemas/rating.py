@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, validator, EmailStr
 from typing import Optional, List
 from datetime import datetime
 
@@ -131,5 +131,30 @@ class UserRatingResponse(BaseModel):
     rating: Optional[Rating] = None
     has_rating: bool = False
 
+    class Config:
+        from_attributes = True
+        
+        
+class RatingWithUserDetails(Rating):
+    """
+    Schema for rating data with user details.
+    """
+    username: Optional[str] = None
+    user_email: Optional[EmailStr] = None
+    user_avatar: Optional[str] = None
+    
+    class Config:
+        from_attributes = True
+        
+        
+class BookRatingsWithUserDetailsResponse(BaseModel):
+    """
+    Schema for book ratings response with user details.
+    """
+    isbn13: str
+    average_rating: Optional[float] = None
+    total_ratings: int = 0
+    ratings: List[RatingWithUserDetails] = []
+    
     class Config:
         from_attributes = True

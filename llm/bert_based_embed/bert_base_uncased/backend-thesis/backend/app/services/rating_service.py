@@ -176,14 +176,17 @@ class RatingService:
         finally:
             conn.close()
     
-    async def get_book_ratings(self, isbn13: str, limit: int = 100, offset: int = 0):
+    async def get_book_ratings_with_user_details(self, isbn13: str, limit: int = 100, offset: int = 0):
         """
-        Get all ratings for a specific book.
+        Get all ratings for a specific book with user details.
         
         Args:
             isbn13: ISBN13 of the book
             limit: Maximum number of ratings to return
             offset: Number of ratings to skip
+            
+        Returns:
+            Dictionary with book ratings and user details
         """
         conn = self.get_db_conn()
         if not conn:
@@ -201,13 +204,16 @@ class RatingService:
                 if not book_info:
                     return {"success": False, "error": "Book not found"}
                 
-                # Get ratings with pagination
+                # Get ratings with user details
                 cur.execute(
                     """
-                    SELECT id, user_id, isbn13, rating, rating_source, weight, created_at, updated_at
-                    FROM ratings
-                    WHERE isbn13 = %s
-                    ORDER BY created_at DESC
+                    SELECT r.id, r.user_id, r.isbn13, r.rating, r.rating_source, r.weight, 
+                           r.created_at, r.updated_at, u.username, u.email, 
+                           COALESCE(u.avatar_url, '/static/avatars/default.png') as user_avatar
+                    FROM ratings r
+                    JOIN users u ON r.user_id = u.user_id
+                    WHERE r.isbn13 = %s
+                    ORDER BY r.created_at DESC
                     LIMIT %s OFFSET %s
                     """,
                     (isbn13, limit, offset)
@@ -239,7 +245,10 @@ class RatingService:
                         "rating_source": rating_data[4],
                         "weight": float(rating_data[5]),
                         "created_at": rating_data[6],
-                        "updated_at": rating_data[7]
+                        "updated_at": rating_data[7],
+                        "username": rating_data[8],
+                        "user_email": rating_data[9],
+                        "user_avatar": rating_data[10]
                     })
                 
                 return {

@@ -1803,9 +1803,10 @@ Rules:
                     
                     print(f"🔍 DEBUG - Combined results created with {len(combined_results.get('books', []))} books")
                     logger.info(f"🔍 Combined results initialized with {len(combined_results.get('books', []))} books")
-                    
-                    # Fallback to Google Search if similarity < 0.6 or too few results
-                    if max_similarity < 0.8 or len(local_books) < 2:
+
+                    # Fallback to Google Search if similarity < 0.75 or too few results
+                    # if max_similarity < 0.75 or len(local_books) < 2:
+                    if max_similarity < 0.78:
                         logger.info(f"🔍 Low similarity ({max_similarity:.3f}), trying Google Search fallback")
                         
                         try:
