@@ -85,7 +85,7 @@ class RecommendationService:
             if not recommended_books:
                 logger.info(f"No semantic results for query: {request.query}, trying hybrid search")
                 
-                hybrid_results = await self.search_service.hybrid_search(
+                hybrid_results = await self.search_service.hybrid_combined_search(
                     query=request.query,
                     semantic_weight=0.6,
                     keyword_weight=0.4,

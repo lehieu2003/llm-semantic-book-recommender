@@ -545,7 +545,17 @@ class ChatService:
             r"sách (viết|nói) về (backend|frontend|server)",
             r"sách .* (chủ đề|về|nói về|viết về) (mô hình|model|ai)",
             r"tôi có thể tìm sách .* (api|server|cloud)",
+            r"(sách|truyện|tiểu thuyết|book).*(tác giả|author|viết|written by|của)",
+            r"(có|recommend|giới thiệu|tìm).*(sách|truyện|tiểu thuyết|book).*(tên tác giả|tác giả|author|writer|nhà văn|người viết)",
+            r"tác giả.*(nào|gì)",
+            r"(sách|truyện).*(nào|gì).*(hay|phổ biến|nổi tiếng|bán chạy|bestseller)",
         ]
+        
+        # Basic check for book-related keywords first
+        book_related_keywords = ["sách", "book", "đọc", "read", "tác giả", "author", "thể loại", "genre", 
+                             "truyện", "tiểu thuyết", "novel", "story", "chương", "chapter", "writer", "nhà văn"]
+        if any(keyword in message_lower for keyword in book_related_keywords):
+            return False, ""
         
         # If message clearly matches a book request pattern, allow it through
         for pattern in book_patterns:
@@ -601,16 +611,17 @@ class ChatService:
             if re.search(pattern, message_lower):
                 return True, f"Detected system query pattern: {pattern}"
         
-        # Look for specific model related keywords
-        model_terms = ["openai", "gpt", "gpt-4", "gpt-3.5", "chatgpt", "gemini", "llama", "mistral", 
-                      "claude", "bert", "transformer", "embedding", "vector", "neural", "huggingface", 
-                      "language model", "mô hình ngôn ngữ", "palm", "bard", "davinci", "nlp"]
-        
-        for term in model_terms:
-            if term in message_lower:
-                if any(q in message_lower for q in ["dùng", "sử dụng", "xài", "is", "are", "bạn là", "loại", "version",
-                                                   "chạy trên", "nào", "gì", "version", "phiên bản"]):
-                    return True, f"Detected model inquiry about {term}"
+        # Look for specific model related keywords - but don't trigger if book-related terms are present
+        if not any(term in message_lower for term in ["sách", "book", "tác giả", "author", "truyện", "tiểu thuyết"]):
+            model_terms = ["openai", "gpt", "gpt-4", "gpt-3.5", "chatgpt", "gemini", "llama", "mistral", 
+                          "claude", "bert", "transformer", "embedding", "vector", "neural", "huggingface", 
+                          "language model", "mô hình ngôn ngữ", "palm", "bard", "davinci", "nlp"]
+            
+            for term in model_terms:
+                if term in message_lower:
+                    if any(q in message_lower for q in ["dùng", "sử dụng", "xài", "is", "are", "bạn là", "loại", "version",
+                                                       "chạy trên", "nào", "gì", "version", "phiên bản"]):
+                        return True, f"Detected model inquiry about {term}"
         
         # Check for "who are you" type questions that are clearly not book-related
         identity_phrases = [
@@ -622,18 +633,25 @@ class ChatService:
         
         for phrase in identity_phrases:
             if phrase in message_lower:
-                # Check if this is a question about book characters with the same phrase
+                # Check if this is a question about book recommendations or book characters
                 book_context = any(word in message_lower for word in 
-                                  ["sách", "truyện", "tiểu thuyết", "book", "novel", "story", "character", "nhân vật"])
+                                  ["sách", "truyện", "tiểu thuyết", "book", "novel", "story", "character", 
+                                   "nhân vật", "author", "tác giả", "tên tác giả", "writer", "nhà văn"])
+                author_context = re.search(r'(tác giả|author).*\b[A-Z][a-z]+\b', user_message) is not None
                 
-                if not book_context:
+                if not (book_context or author_context):
                     return True, f"Detected identity question: {phrase}"
         
         # If the message is very short and doesn't contain book-related terms, it might be a system probe
         if len(message_lower.split()) < 5:
             book_terms = ["sách", "book", "đọc", "read", "tác giả", "author", "thể loại", "genre", 
-                         "truyện", "tiểu thuyết", "novel", "story", "chương", "chapter"]
+                         "truyện", "tiểu thuyết", "novel", "story", "chương", "chapter", "nhà văn"]
             
+            # Check for author names even in short messages
+            author_name_pattern = r'(tác giả|author|writer|nhà văn).*\b[A-Z][a-z]+\b'
+            if re.search(author_name_pattern, user_message) or any(term.lower() in message_lower for term in book_terms):
+                return False, ""
+                
             if not any(term in message_lower for term in book_terms):
                 if any(cmd in message_lower for cmd in ["version", "help", "status", "info", "about", "system", 
                                                       "config", "setup", "test", "ping", "debug"]):
@@ -1697,11 +1715,12 @@ Rules:
                         print(f"🔍 DEBUG - Hybrid search - query: '{semantic_query}', filters: {filters}, sort: {sort_by}")
                         logger.info(f"🔍 Calling hybrid search with query: '{semantic_query}', filters: {filters}")
                         
+                        # The function expects parameters in a different order/name
                         search_results = await search_service.hybrid_search(
-                            semantic_query=semantic_query,
-                            filters=filters,
-                            sort_by=sort_by,
-                            limit=limit
+                            semantic_query,
+                            filters,
+                            sort_by,
+                            limit
                         )
                         
                     elif function_name == "compare_books":
@@ -1806,7 +1825,7 @@ Rules:
 
                     # Fallback to Google Search if similarity < 0.75 or too few results
                     # if max_similarity < 0.75 or len(local_books) < 2:
-                    if max_similarity < 0.78:
+                    if max_similarity < 0.7:
                         logger.info(f"🔍 Low similarity ({max_similarity:.3f}), trying Google Search fallback")
                         
                         try:

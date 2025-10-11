@@ -316,7 +316,7 @@ class AdvancedSearchService:
         finally:
             conn.close()
     
-    async def hybrid_search(
+    async def hybrid_combined_search(
         self,
         query: str,
         limit: int = 10,
