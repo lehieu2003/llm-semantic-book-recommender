@@ -9,3 +9,4 @@ class RAGState(TypedDict):
     tool_call: Optional[dict] = None
     output: Optional[str] = None
     tool_response: Optional[str] = None
+    is_dangerous_input: Optional[bool] = False

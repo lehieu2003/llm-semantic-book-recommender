@@ -1,6 +1,8 @@
 from langchain_google_genai import ChatGoogleGenerativeAI
-
+from langchain_community.utilities import GoogleSearchAPIWrapper
 from app.core.config import settings
+from langchain_core.tools import Tool
+search = GoogleSearchAPIWrapper()
 tools = [
     {
         "name": "semantic_search_books",
@@ -91,6 +93,11 @@ tools = [
             "required": ["semantic_query"],
         },
     },
+    Tool(
+        name="google_search",
+        description="Dùng để tìm kiếm thông tin mới nhất trên Google. Trả về một danh sách kết quả.",
+        func=search.run,
+    ),
 ]
 
 llm = ChatGoogleGenerativeAI(
