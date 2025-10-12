@@ -1452,6 +1452,20 @@ class ChatService:
                                     "required": ["semantic_query"]
                                 }
                             }
+                        },
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": "google_search_books",
+                                "description": "Search for books using Google Search as a fallback when local search yields insufficient results.",
+                                "parameters": {
+                                    "type": "object",
+                                    "properties": {
+                                        "query": {"type": "string", "description": "The search query to use on Google"}
+                                    },
+                                    "required": ["query"]
+                                }
+                            }
                         }
                     ]
                     
@@ -1470,6 +1484,10 @@ TOOL SELECTION GUIDELINES:
    - User wants books SIMILAR TO a specific book/series
    - User has a VAGUE request without specific filtering criteria
    - User mentions specific book titles or series names
+   
+3. Use google_search_books when:
+    - Local search results are insufficient (low similarity scores or too few results)
+   
 
 IMPORTANT RULES:
 - ALWAYS respond in the same language as the user's query
