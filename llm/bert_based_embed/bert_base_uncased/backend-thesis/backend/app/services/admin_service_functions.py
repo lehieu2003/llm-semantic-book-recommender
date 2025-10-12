@@ -3,6 +3,8 @@ import uuid
 import secrets
 import string
 import datetime
+import bcrypt
+
 
 # Add these methods to your existing UserService class
 
