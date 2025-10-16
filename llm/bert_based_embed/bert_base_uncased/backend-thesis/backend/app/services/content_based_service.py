@@ -75,8 +75,7 @@ class ContentBasedFilteringService:
                                author_weight: float = 1.0,
                                category_weight: float = 2.0,
                                emotion_weight: float = 3.0,
-                               year_weight: float = 0.5,
-                               pages_weight: float = 0.5
+                               
                                ) -> List[Dict[str, Any]]:
         """
         Get books similar to a specific book based on content features.
@@ -145,23 +144,12 @@ class ContentBasedFilteringService:
                     book['emotion_vector']
                 ) * emotion_weight
                 
-                # Calculate year and pages similarity if available
-                year_sim = 0.0
-                if reference_features['published_year_norm'] is not None and book['published_year_norm'] is not None:
-                    year_sim = (1 - abs(reference_features['published_year_norm'] - book['published_year_norm'])) * year_weight
-                
-                pages_sim = 0.0
-                if reference_features['num_pages_norm'] is not None and book['num_pages_norm'] is not None:
-                    pages_sim = (1 - abs(reference_features['num_pages_norm'] - book['num_pages_norm'])) * pages_weight
                 
                 # Calculate weighted total similarity
                 total_weight = author_weight + category_weight + emotion_weight
-                if reference_features['published_year_norm'] is not None and book['published_year_norm'] is not None:
-                    total_weight += year_weight
-                if reference_features['num_pages_norm'] is not None and book['num_pages_norm'] is not None:
-                    total_weight += pages_weight
                 
-                total_sim = (author_sim + category_sim + emotion_sim + year_sim + pages_sim) / total_weight
+                
+                total_sim = (author_sim + category_sim + emotion_sim) / total_weight
                 
                 similar_books.append({
                     "isbn13": book['isbn13'],
@@ -173,8 +161,6 @@ class ContentBasedFilteringService:
                         "author_similarity": float(author_sim / author_weight),
                         "category_similarity": float(category_sim / category_weight),
                         "emotion_similarity": float(emotion_sim / emotion_weight),
-                        "year_similarity": float(year_sim / year_weight) if year_weight > 0 else 0,
-                        "pages_similarity": float(pages_sim / pages_weight) if pages_weight > 0 else 0
                     }
                 })
             
