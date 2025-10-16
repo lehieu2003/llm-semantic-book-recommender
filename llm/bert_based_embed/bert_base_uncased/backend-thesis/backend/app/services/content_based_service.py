@@ -48,9 +48,12 @@ class ContentBasedFilteringService:
                         author_vector, category_vector, emotion_vector,
                         published_year_norm, num_pages_norm
                     FROM book_features
-                    WHERE isbn13 = $1
+                    WHERE isbn13 = %s
                 """
-                result = await conn.fetchrow(query, isbn13)
+                # Create an async cursor and execute the query
+                async with conn.cursor() as cursor:
+                    await cursor.execute(query, [isbn13])
+                    result = await cursor.fetchone()
                 
                 if not result:
                     logger.warning(f"No features found for book {isbn13}")
@@ -73,7 +76,8 @@ class ContentBasedFilteringService:
                                category_weight: float = 2.0,
                                emotion_weight: float = 3.0,
                                year_weight: float = 0.5,
-                               pages_weight: float = 0.5) -> List[Dict[str, Any]]:
+                               pages_weight: float = 0.5
+                               ) -> List[Dict[str, Any]]:
         """
         Get books similar to a specific book based on content features.
         
@@ -105,11 +109,13 @@ class ContentBasedFilteringService:
                         bf.published_year_norm, bf.num_pages_norm
                     FROM books b
                     JOIN book_features bf ON b.isbn13 = bf.isbn13
-                    WHERE b.isbn13 != $1
+                    WHERE b.isbn13 != %s
                     LIMIT 1000
                 """
                 
-                books = await conn.fetch(query, isbn13)
+                async with conn.cursor() as cursor:
+                    await cursor.execute(query, [isbn13])
+                    books = await cursor.fetchall()
             
             # Calculate similarities
             similar_books = []

@@ -143,7 +143,7 @@ async def get_user_collaborative_recommendations(
     """
     # Get user-based recommendations
     recommendations = await collaborative_service.get_user_based_recommendations(
-        user_id=str(current_user.id),
+        user_id=str(current_user['user_id']),
         limit=limit
     )
     
@@ -205,7 +205,7 @@ async def get_hybrid_user_recommendations(
     Get personalized hybrid recommendations for the current user.
     """
     recommendations = await hybrid_service.get_personalized_hybrid_recommendations(
-        user_id=str(current_user.id),
+        user_id=str(current_user['user_id']),
         limit=limit,
         content_weight=content_weight,
         collaborative_weight=collaborative_weight,
@@ -286,7 +286,7 @@ async def add_book_rating(
     Add or update a user's rating for a book.
     """
     success = await collaborative_service.add_user_rating(
-        user_id=str(current_user.id),
+        user_id=str(current_user['user_id']),
         isbn13=isbn13,
         rating=rating,
         source="explicit"
@@ -297,16 +297,15 @@ async def add_book_rating(
     
     return {"message": "Rating added successfully"}
 
-@router.post("/sync-ratings")
-async def sync_implicit_ratings(
+@router.get("/debug/rating-matrix")
+async def get_rating_matrix(
+    max_users: int = Query(10, ge=1, le=50, description="Maximum number of users to include"),
+    max_items: int = Query(10, ge=1, le=50, description="Maximum number of items to include"),
     collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service)
 ):
     """
-    Sync implicit ratings from user interactions (admin only).
+    Debug endpoint to log the user-item rating matrix for visualization.
     """
-    success = await collaborative_service.sync_implicit_ratings()
-    
-    if not success:
-        raise HTTPException(status_code=400, detail="Failed to sync ratings")
-    
-    return {"message": "Ratings synced successfully"}
+    await collaborative_service.log_user_item_matrix(max_users=max_users, max_items=max_items)
+    return {"message": "Rating matrix logged. Check server logs for details."}
+

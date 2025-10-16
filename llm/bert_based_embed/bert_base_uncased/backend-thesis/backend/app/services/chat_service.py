@@ -12,7 +12,9 @@ from app.core.config import settings
 from app.services.advanced_search_service import get_advanced_search_service
 from app.services.embedding_service import get_embedding_service
 from difflib import SequenceMatcher
-
+from langchain_community.utilities import GoogleSearchAPIWrapper
+import requests
+from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
@@ -923,29 +925,61 @@ class ChatService:
     # Google Custom Search Methods
     async def _google_search_books(self, search_query: str) -> Dict:
         """Search for information using Google Custom Search API as fallback.
-        This implementation simply returns search results and scraped content 
-        without attempting to format it as book records.
+        This implementation returns search results, scraped content, and book links.
         """
         try:
-            from langchain_community.utilities import GoogleSearchAPIWrapper
-            import requests
-            from bs4 import BeautifulSoup
+            from googleapiclient.discovery import build
+            import json
             
-            # Enhanced search query without site restrictions
-            enhanced_query = f"books {search_query} review summary plot author"
+            # Enhanced search query specifically for books
+            enhanced_query = f"books {search_query} review summary plot author buy"
             
-            # Initialize Google Search
+            # Initialize direct Google Search API for more structured results
+            service = build("customsearch", "v1", developerKey=settings.GOOGLE_API_KEY)
+            
+            # Run the search using direct API for structured results
+            print(f"🔍 DEBUG - Running Google search with query: {enhanced_query}")
+            search_response = service.cse().list(
+                q=enhanced_query,
+                cx=settings.GOOGLE_CSE_ID,
+                num=8  # Get more results to find book links
+            ).execute()
+            
+            # Process structured search results to get both URLs and snippets
+            book_links = []
+            general_urls = []
+            
+            if "items" in search_response:
+                for item in search_response["items"]:
+                    url = item.get("link", "")
+                    title = item.get("title", "")
+                    snippet = item.get("snippet", "")
+                    
+                    # Check if this result is likely a book link
+                    is_book_link = any(domain in url.lower() for domain in [
+                        "amazon", "goodreads", "barnesandnoble", "bookshop.org", 
+                        "bookdepository", "abebooks", "thriftbooks", "indiebound",
+                        "powells", "waterstones", "kobo", "google.com/books"
+                    ])
+                    
+                    if is_book_link:
+                        book_links.append({
+                            "url": url,
+                            "title": title,
+                            "description": snippet
+                        })
+                    else:
+                        general_urls.append(url)
+            
+            if not book_links and not general_urls:
+                return {"success": False, "error": "No Google search results"}
+            
+            # Use traditional method as backup and for content scraping
             search = GoogleSearchAPIWrapper(
                 google_api_key=settings.GOOGLE_API_KEY,
                 google_cse_id=settings.GOOGLE_CSE_ID,
             )
-            
-            # Run the search
-            print(f"🔍 DEBUG - Running Google search with query: {enhanced_query}")
             search_results = search.run(enhanced_query)
-            
-            if not search_results:
-                return {"success": False, "error": "No Google search results"}
             
             # Web scraping function to get content from URLs
             def scrape_web_page(url: str) -> str:
@@ -963,19 +997,19 @@ class ChatService:
                     print(f"🔍 DEBUG - Error scraping URL {url}: {e}")
                     return f"Error reading URL {url}: {e}"
             
-            # Extract URLs from search results
-            urls = []
-            for result in search_results.split("\n"):
-                if result.startswith("http"):
-                    urls.append(result.strip())
+            # Extract URLs if we didn't get structured results
+            if not general_urls:
+                for result in search_results.split("\n"):
+                    if result.startswith("http"):
+                        general_urls.append(result.strip())
             
             # Limit to top 3 URLs to prevent excessive scraping
-            urls = urls[:3]
-            print(f"🔍 DEBUG - Found URLs to scrape: {urls}")
+            general_urls = general_urls[:3]
+            print(f"🔍 DEBUG - Found URLs to scrape: {general_urls}")
             
             # Scrape content from each URL
             scraped_contents = []
-            for url in urls:
+            for url in general_urls:
                 content = scrape_web_page(url)
                 if not content.startswith("Error"):
                     scraped_contents.append({
@@ -983,11 +1017,12 @@ class ChatService:
                         "content": content[:2000]  # Limit content for LLM processing
                     })
             
-            # Return the raw search results and scraped content
+            # Return enhanced results including book links
             return {
                 "success": True,
                 "google_search_results": search_results,
                 "scraped_content": scraped_contents,
+                "book_links": book_links[:5],  # Limit to top 5 book links
                 "source": "google_search"
             }
                 
@@ -1695,21 +1730,23 @@ Rules:
                             # Check if Google API keys are configured
                             if hasattr(settings, 'GOOGLE_API_KEY') and hasattr(settings, 'GOOGLE_CSE_ID'):
                                 # Enhance query for Google Search
-                                enhanced_query = self._enhance_search_query_for_google(search_query)
+                                enhanced_query = self._enhance_search_query_for_google(search_query) # thử bỏ cái này
                                 google_results = await self._google_search_books(enhanced_query)
+                                # google_results = await self._google_search_books(search_query)
                                 
                                 if google_results.get("success"):
-                                    # Add Google results directly to combined results
+                                    # Add Google results directly to combined results including book links
                                     combined_results = {
                                         "books": local_books,
                                         "local_count": len(local_books),
                                         "google_search_results": google_results.get("google_search_results", ""),
-                                        "scraped_content": google_results.get("scraped_content", [])
+                                        "scraped_content": google_results.get("scraped_content", []),
+                                        "book_links": google_results.get("book_links", [])  # Add book links to results
                                     }
                                     
                                     fallback_used = True
                                     sources = ["semantic_local", "google_search"]
-                                    logger.info(f"✅ Google Search fallback executed successfully")
+                                    logger.info(f"✅ Google Search fallback executed successfully with {len(google_results.get('book_links', []))} book links")
                                 else:
                                     logger.warning("❌ Google Search fallback failed")
                             else:

@@ -45,7 +45,7 @@ class ContentBasedResponse(BaseModel):
     success: bool
     error: Optional[str] = None
     query_book: Optional[Dict[str, Any]] = None
-    similar_books: List[Dict[str, Any]] = []
+    similar_books: List[BookRecommendationItem] = []
 
 class CollaborativeResponse(BaseModel):
     """

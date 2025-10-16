@@ -12,7 +12,9 @@ from app.core.config import settings
 from app.services.advanced_search_service import get_advanced_search_service
 from app.services.embedding_service import get_embedding_service
 from difflib import SequenceMatcher
-
+from langchain_community.utilities import GoogleSearchAPIWrapper
+import requests
+from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
@@ -923,29 +925,61 @@ class ChatService:
     # Google Custom Search Methods
     async def _google_search_books(self, search_query: str) -> Dict:
         """Search for information using Google Custom Search API as fallback.
-        This implementation simply returns search results and scraped content 
-        without attempting to format it as book records.
+        This implementation returns search results, scraped content, and book links.
         """
         try:
-            from langchain_community.utilities import GoogleSearchAPIWrapper
-            import requests
-            from bs4 import BeautifulSoup
+            from googleapiclient.discovery import build
+            import json
             
-            # Enhanced search query without site restrictions
-            enhanced_query = f"books {search_query} review summary plot author"
+            # Enhanced search query specifically for books
+            enhanced_query = f"books {search_query} review summary plot author buy"
             
-            # Initialize Google Search
+            # Initialize direct Google Search API for more structured results
+            service = build("customsearch", "v1", developerKey=settings.GOOGLE_API_KEY)
+            
+            # Run the search using direct API for structured results
+            print(f"🔍 DEBUG - Running Google search with query: {enhanced_query}")
+            search_response = service.cse().list(
+                q=enhanced_query,
+                cx=settings.GOOGLE_CSE_ID,
+                num=8  # Get more results to find book links
+            ).execute()
+            
+            # Process structured search results to get both URLs and snippets
+            book_links = []
+            general_urls = []
+            
+            if "items" in search_response:
+                for item in search_response["items"]:
+                    url = item.get("link", "")
+                    title = item.get("title", "")
+                    snippet = item.get("snippet", "")
+                    
+                    # Check if this result is likely a book link
+                    is_book_link = any(domain in url.lower() for domain in [
+                        "amazon", "goodreads", "barnesandnoble", "bookshop.org", 
+                        "bookdepository", "abebooks", "thriftbooks", "indiebound",
+                        "powells", "waterstones", "kobo", "google.com/books"
+                    ])
+                    
+                    if is_book_link:
+                        book_links.append({
+                            "url": url,
+                            "title": title,
+                            "description": snippet
+                        })
+                    else:
+                        general_urls.append(url)
+            
+            if not book_links and not general_urls:
+                return {"success": False, "error": "No Google search results"}
+            
+            # Use traditional method as backup and for content scraping
             search = GoogleSearchAPIWrapper(
                 google_api_key=settings.GOOGLE_API_KEY,
                 google_cse_id=settings.GOOGLE_CSE_ID,
             )
-            
-            # Run the search
-            print(f"🔍 DEBUG - Running Google search with query: {enhanced_query}")
             search_results = search.run(enhanced_query)
-            
-            if not search_results:
-                return {"success": False, "error": "No Google search results"}
             
             # Web scraping function to get content from URLs
             def scrape_web_page(url: str) -> str:
@@ -963,19 +997,19 @@ class ChatService:
                     print(f"🔍 DEBUG - Error scraping URL {url}: {e}")
                     return f"Error reading URL {url}: {e}"
             
-            # Extract URLs from search results
-            urls = []
-            for result in search_results.split("\n"):
-                if result.startswith("http"):
-                    urls.append(result.strip())
+            # Extract URLs if we didn't get structured results
+            if not general_urls:
+                for result in search_results.split("\n"):
+                    if result.startswith("http"):
+                        general_urls.append(result.strip())
             
             # Limit to top 3 URLs to prevent excessive scraping
-            urls = urls[:3]
-            print(f"🔍 DEBUG - Found URLs to scrape: {urls}")
+            general_urls = general_urls[:3]
+            print(f"🔍 DEBUG - Found URLs to scrape: {general_urls}")
             
             # Scrape content from each URL
             scraped_contents = []
-            for url in urls:
+            for url in general_urls:
                 content = scrape_web_page(url)
                 if not content.startswith("Error"):
                     scraped_contents.append({
@@ -983,11 +1017,12 @@ class ChatService:
                         "content": content[:2000]  # Limit content for LLM processing
                     })
             
-            # Return the raw search results and scraped content
+            # Return enhanced results including book links
             return {
                 "success": True,
                 "google_search_results": search_results,
                 "scraped_content": scraped_contents,
+                "book_links": book_links[:5],  # Limit to top 5 book links
                 "source": "google_search"
             }
                 
@@ -1020,87 +1055,6 @@ class ChatService:
                 return f"{enhanced} {original_query}"
         
         return f"books novels {original_query}"
-        
-    async def _check_result_relevance(self, user_query: str, search_results: list) -> bool:
-        """
-        Check if search results are actually relevant to the user query using semantic understanding.
-        Returns True if results are relevant, False if they need fallback.
-        
-        This approach uses LLM to evaluate relevance instead of hardcoded keyword matching.
-        """
-        if not search_results:
-            return False
-        
-        # Extract key information from search results
-        book_info_list = []
-        
-        # Process up to 5 books (for efficiency)
-        for i, book in enumerate(search_results[:5]):
-            if isinstance(book, dict):
-                title = book.get('title', '')
-                description = book.get('description', '')
-                authors = book.get('authors', '')
-                genres = book.get('genres', '') or book.get('categories', '')
-                book_info = f"Book {i+1}: Title: {title}, Authors: {authors}, Genres: {genres}, Description: {description[:100]}..."
-            elif isinstance(book, (list, tuple)) and len(book) > 2:
-                # Assuming common structure based on code
-                title = str(book[1]) if len(book) > 1 else ''
-                description = str(book[2]) if len(book) > 2 else ''
-                book_info = f"Book {i+1}: Title: {title}, Description: {description[:100]}..."
-            else:
-                # Unknown format
-                book_info = f"Book {i+1}: {str(book)[:200]}"
-                
-            book_info_list.append(book_info)
-        
-        # Build a prompt to evaluate the relevance
-        system_prompt = """You are a book recommendation evaluation system.
-Your task is to determine if the search results match the user's query requirements.
-
-Focus on these aspects:
-1. Does the user query contain specific requirements (e.g., genre, topic, language, author)?
-2. Do the search results satisfy these specific requirements?
-
-Respond ONLY with "true" if the results seem relevant to the query, or "false" if they do not match the query's requirements.
-
-Example 1: 
-Query: "Python programming books"
-Results: Books about Java, C++, and databases
-Expected response: false (No Python books in results)
-
-Example 2:
-Query: "Fantasy novels with dragons"
-Results: Books like "Game of Thrones", "Eragon", "Dragon Riders"
-Expected response: true (Results match fantasy with dragons)"""
-
-        user_prompt = f"""Query: "{user_query}"
-Search Results:
-{' '.join(book_info_list)}
-
-Are these results relevant to the query? Answer only with "true" or "false"."""
-
-        try:
-            # Get evaluation from LLM
-            response = await completion(
-                model="gemini/gemini-2.0-flash",
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                max_tokens=10  # Only need a simple true/false response
-            )
-            
-            result_text = response.choices[0].message.content.strip().lower()
-            logger.info(f"Result relevance check for '{user_query}': {result_text}")
-            
-            # Convert to boolean
-            is_relevant = result_text == "true"
-            return is_relevant
-            
-        except Exception as e:
-            logger.error(f"Error in relevance check: {e}")
-            # Default to True on error (avoid unnecessary fallback)
-            return True
 
     async def process_chat_message_with_rag(
         self, 
@@ -1548,7 +1502,6 @@ Are these results relevant to the query? Answer only with "true" or "false"."""
                                 }
                             }
                         }
-                        
                     ]
                     
                     # Use a unified system prompt
@@ -1569,7 +1522,7 @@ TOOL SELECTION GUIDELINES:
    
 3. Use google_search_books when:
     - Local search results are insufficient (low similarity scores or too few results)
-
+   
 
 IMPORTANT RULES:
 - ALWAYS respond in the same language as the user's query
@@ -1767,46 +1720,33 @@ Rules:
                     
                     print(f"🔍 DEBUG - Combined results created with {len(combined_results.get('books', []))} books")
                     logger.info(f"🔍 Combined results initialized with {len(combined_results.get('books', []))} books")
-                    
-                    # Check relevance of search results to user's query (async call)
-                    is_relevant = await self._check_result_relevance(latest_user_message, local_books)
-                    logger.info(f"🔍 Result relevance check: {is_relevant}")
-                    print(f"🔍 DEBUG - Result relevance check: {is_relevant}")
 
-                    # Enhanced fallback criteria: use Google when similarity is low, 
-                    # too few results, or results are not relevant to the specific query
-                    needs_fallback = max_similarity < 0.8 or len(local_books) < 2 or not is_relevant
-                    
-                    if needs_fallback:
-                        fallback_reason = []
-                        if max_similarity < 0.8:
-                            fallback_reason.append("low similarity score")
-                        if len(local_books) < 2:
-                            fallback_reason.append("insufficient results")
-                        if not is_relevant:
-                            fallback_reason.append("results not relevant to query")
-                            
-                        logger.info(f"🔍 Using Google Search fallback: max_similarity={max_similarity:.3f}, local_books_count={len(local_books)}, relevant={is_relevant}, reasons: {', '.join(fallback_reason)}")
+                    # Fallback to Google Search if similarity is low, too few results, or no results at all
+                    # The conditions for using Google Search fallback have been expanded
+                    if max_similarity < 0.8 or len(local_books) < 2:
+                        logger.info(f"🔍 Using Google Search fallback: max_similarity={max_similarity:.3f}, local_books_count={len(local_books)}")
                         
                         try:
                             # Check if Google API keys are configured
                             if hasattr(settings, 'GOOGLE_API_KEY') and hasattr(settings, 'GOOGLE_CSE_ID'):
                                 # Enhance query for Google Search
-                                enhanced_query = self._enhance_search_query_for_google(search_query)
+                                enhanced_query = self._enhance_search_query_for_google(search_query) # thử bỏ cái này
                                 google_results = await self._google_search_books(enhanced_query)
+                                # google_results = await self._google_search_books(search_query)
                                 
                                 if google_results.get("success"):
-                                    # Add Google results directly to combined results
+                                    # Add Google results directly to combined results including book links
                                     combined_results = {
                                         "books": local_books,
                                         "local_count": len(local_books),
                                         "google_search_results": google_results.get("google_search_results", ""),
-                                        "scraped_content": google_results.get("scraped_content", [])
+                                        "scraped_content": google_results.get("scraped_content", []),
+                                        "book_links": google_results.get("book_links", [])  # Add book links to results
                                     }
                                     
                                     fallback_used = True
                                     sources = ["semantic_local", "google_search"]
-                                    logger.info(f"✅ Google Search fallback executed successfully")
+                                    logger.info(f"✅ Google Search fallback executed successfully with {len(google_results.get('book_links', []))} book links")
                                 else:
                                     logger.warning("❌ Google Search fallback failed")
                             else:
