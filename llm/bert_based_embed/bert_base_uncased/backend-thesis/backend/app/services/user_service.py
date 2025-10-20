@@ -11,9 +11,9 @@ from typing import Optional, Dict, Any, List
 from app.core.config import settings
 
 # JWT configuration
-JWT_SECRET = os.getenv("JWT_SECRET", "your-jwt-secret-key-change-this")
-JWT_ALGORITHM = "HS256"
-JWT_EXPIRATION_HOURS = 24
+JWT_SECRET = os.getenv("JWT_SECRET")
+JWT_ALGORITHM = os.getenv("JWT_ALGORITHM")
+JWT_EXPIRATION = os.getenv("JWT_EXPIRATION")
 
 class UserService:
     """
@@ -87,7 +87,8 @@ class UserService:
                         "user_id": str(user[0]),
                         "username": user[1],
                         "role": user[4]
-                    }
+                    },
+                    expires_delta=timedelta(hours=JWT_EXPIRATION)
                 )
                 
                 return {
@@ -408,7 +409,7 @@ class UserService:
         if expires_delta:
             expire = datetime.utcnow() + expires_delta
         else:
-            expire = datetime.utcnow() + timedelta(hours=JWT_EXPIRATION_HOURS)
+            expire = datetime.utcnow() + timedelta(minutes=JWT_EXPIRATION)
         
         to_encode.update({"exp": expire.timestamp()})
         encoded_jwt = jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)

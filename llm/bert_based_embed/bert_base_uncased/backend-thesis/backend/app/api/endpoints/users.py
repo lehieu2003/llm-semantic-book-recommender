@@ -1,11 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, Body, Path, Query, File, UploadFile, Form, Response
-from typing import List, Dict, Optional
+from fastapi import APIRouter, Depends, HTTPException, Body, File, UploadFile, Form, Response
+from typing import  Dict
 from pydantic import BaseModel
-
 from app.services.user_service import UserService, get_user_service
 from app.schemas.user import UserCreate, UserLogin, UserUpdate, User, PasswordChange, Token
 from app.utils.file_utils import save_avatar_file, delete_avatar_file
-from app.api.dependencies import get_current_user, get_admin_user
+from app.api.dependencies import get_current_user
 
 router = APIRouter()
 

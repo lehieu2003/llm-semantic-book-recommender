@@ -46,11 +46,18 @@ async def get_content_based_recommendations(
     # Convert to BookRecommendationItem list
     recommendation_items = []
     for book in similar_books:
+        # Chuyển đổi chuỗi categories thành danh sách nếu có
+        categories_list = None
+        if book.get('categories'):
+            categories_list = [cat.strip() for cat in book['categories'].split(',')]
+        
         recommendation_items.append(BookRecommendationItem(
             isbn13=book['isbn13'],
             title=book['title'],
             author=book['authors'],
             image_url=book['thumbnail'],
+            categories=categories_list,
+            rating=book.get('average_rating', None),
             similarity_score=book['similarity'],
             source="content-based",
             is_content_based=True,
@@ -85,11 +92,28 @@ async def get_content_based_user_recommendations(
         )
     
     # Convert to BookRecommendationItem list
- 
+    recommendation_items = []
+    for book in recommendations:
+        # Convert categories string to list if present
+        categories_list = None
+        if book.get('categories'):
+            categories_list = [cat.strip() for cat in book['categories'].split(',')]
+        
+        recommendation_items.append(BookRecommendationItem(
+            isbn13=book['isbn13'],
+            title=book['title'],
+            author=book['authors'],
+            image_url=book.get('thumbnail'),
+            categories=categories_list,
+            rating=book.get('average_rating'),
+            similarity_score=book['score'],
+            source="content-based-user",
+            is_content_based=True,
+        ))
     
     return ContentBasedResponse(
         success=True,
-        similar_books=recommendations
+        similar_books=recommendation_items
     )
 
 @router.get("/collaborative/item/{isbn13}", response_model=CollaborativeResponse)
@@ -117,11 +141,17 @@ async def get_item_collaborative_recommendations(
     # Convert to BookRecommendationItem list
     recommendation_items = []
     for book in recommendations:
+        categories_list = None
+        if book.get('categories'):
+            categories_list = [cat.strip() for cat in book['categories'].split(',')]
+            
         recommendation_items.append(BookRecommendationItem(
             isbn13=book['isbn13'],
             title=book['title'],
             author=book['authors'],
             image_url=book['thumbnail'],
+            categories=categories_list,
+            rating=book.get('average_rating'),
             similarity_score=book['similarity'],
             source="item-collaborative",
             is_collaborative=True
@@ -157,11 +187,17 @@ async def get_user_collaborative_recommendations(
     # Convert to BookRecommendationItem list
     recommendation_items = []
     for book in recommendations:
+        categories_list = None
+        if book.get('categories'):
+            categories_list = [cat.strip() for cat in book['categories'].split(',')]
+            
         recommendation_items.append(BookRecommendationItem(
             isbn13=book['isbn13'],
             title=book['title'],
             author=book['authors'],
             image_url=book['thumbnail'],
+            categories=categories_list,
+            rating=book.get('average_rating'),
             similarity_score=book['similarity'],
             source="user-collaborative",
             is_collaborative=True
@@ -222,11 +258,17 @@ async def get_hybrid_user_recommendations(
     # Convert to BookRecommendationItem list
     recommendation_items = []
     for book in recommendations:
+        categories_list = None
+        if book.get('categories'):
+            categories_list = [cat.strip() for cat in book['categories'].split(',')]
+            
         recommendation_items.append(BookRecommendationItem(
             isbn13=book['isbn13'],
             title=book['title'],
             author=book['authors'],
             image_url=book['thumbnail'],
+            categories=categories_list,
+            rating=book.get('average_rating'),
             similarity_score=book['similarity_score'],
             source="hybrid-personalized",
             content_score=book['content_score'],
@@ -260,11 +302,16 @@ async def get_popular_books(
     # Convert to BookRecommendationItem list
     recommendation_items = []
     for book in popular_books:
+        categories_list = None
+        if book.get('categories'):
+            categories_list = [cat.strip() for cat in book['categories'].split(',')]
+            
         recommendation_items.append(BookRecommendationItem(
             isbn13=book['isbn13'],
             title=book['title'],
             author=book['authors'],
             image_url=book['thumbnail'],
+            categories=categories_list,
             rating=book['average_rating'],
             similarity_score=book['average_rating'] / 5.0,  # Normalize to 0-1 range
             source="popular"

@@ -28,7 +28,6 @@ class BookRecommendationItem(BaseModel):
     categories: Optional[List[str]] = None
     rating: Optional[float] = None
     image_url: Optional[str] = None
-    description: Optional[str] = None
     similarity_score: float
     source: str
     content_score: Optional[float] = None
@@ -37,6 +36,7 @@ class BookRecommendationItem(BaseModel):
     recency_factor: Optional[float] = None
     is_content_based: Optional[bool] = None
     is_collaborative: Optional[bool] = None
+    feature_scores: Optional[Dict[str, Any]] = None
 
 class ContentBasedResponse(BaseModel):
     """

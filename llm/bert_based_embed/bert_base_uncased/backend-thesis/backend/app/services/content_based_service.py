@@ -75,7 +75,6 @@ class ContentBasedFilteringService:
                                author_weight: float = 1.0,
                                category_weight: float = 2.0,
                                emotion_weight: float = 3.0,
-                               
                                ) -> List[Dict[str, Any]]:
         """
         Get books similar to a specific book based on content features.
@@ -86,8 +85,6 @@ class ContentBasedFilteringService:
             author_weight: Weight for author similarity
             category_weight: Weight for category similarity
             emotion_weight: Weight for emotion similarity
-            year_weight: Weight for published year similarity
-            pages_weight: Weight for number of pages similarity
             
         Returns:
             List of similar books with similarity scores
@@ -103,9 +100,9 @@ class ContentBasedFilteringService:
             async with get_db_connection() as conn:
                 query = """
                     SELECT 
-                        b.isbn13, b.title, b.authors, b.thumbnail,
-                        bf.author_vector, bf.category_vector, bf.emotion_vector,
-                        bf.published_year_norm, bf.num_pages_norm
+                        b.isbn13, b.title, b.authors, b.thumbnail, b.categories, b.simple_categories, 
+                        b.description, b.average_rating, b.ratings_count,
+                        bf.author_vector, bf.category_vector, bf.emotion_vector
                     FROM books b
                     JOIN book_features bf ON b.isbn13 = bf.isbn13
                     WHERE b.isbn13 != %s
@@ -156,6 +153,8 @@ class ContentBasedFilteringService:
                     "title": book['title'],
                     "authors": book['authors'],
                     "thumbnail": book['thumbnail'],
+                    "average_rating": book.get('average_rating'),  # Changed from rating to average_rating
+                    "categories": book.get('categories'),
                     "similarity": float(total_sim),
                     "feature_scores": {
                         "author_similarity": float(author_sim / author_weight),
@@ -212,9 +211,9 @@ class ContentBasedFilteringService:
                     logger.warning(f"No valid embeddings to calculate average for user {user_id}")
                     return []  
                 query = """
-                   SELECT b.isbn13, b.title, b.authors, b.thumbnail, 
+                   SELECT b.isbn13, b.title, b.authors, b.thumbnail, b.categories,
                           1 - (be.embedding <=> %s::vector) AS score,
-                          COALESCE(b.average_rating, 0) AS rating
+                          b.average_rating
                     FROM book_embeddings_v2 be
                     JOIN books b ON be.isbn13 = b.isbn13
                     ORDER BY be.embedding <=> %s::vector
