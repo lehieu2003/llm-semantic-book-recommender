@@ -40,11 +40,18 @@ static_dir = os.path.join("app", "static")
 if os.path.exists(static_dir):
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
+# Import SQLAlchemy components
+from app.core.database import engine, Base
+
 # Initialize database tables on startup
 @app.on_event("startup")
 async def startup_db_client():
     """Initialize database tables and services on startup."""
     logger.info("🚀 Starting up Book Recommendation API...")
+    
+    # Create SQLAlchemy tables
+    logger.info("📊 Creating SQLAlchemy tables...")
+    Base.metadata.create_all(bind=engine)
     
     # Initialize database
     logger.info("📊 Initializing database...")
@@ -53,7 +60,6 @@ async def startup_db_client():
     # Initialize BERT model
     logger.info("🤖 Initializing BERT embedding model...")
     init_bert_model()
-
     
     logger.info("🎉 Startup completed successfully!")
 

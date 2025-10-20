@@ -35,3 +35,7 @@ asyncio>=3.4.3
 # Optional: for advanced NLP features
 nltk>=3.8.1
 spacy>=3.6.0
+
+# For chat system
+supabase>=1.0.3
+websockets>=11.0.3

@@ -1,9 +1,43 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-
+import os
 from app.services.user_service import UserService, get_user_service
+from dotenv import load_dotenv
+import psycopg
+import traceback
 
 security = HTTPBearer()
+
+load_dotenv()
+
+# Database configuration
+DB_HOST = os.getenv("DB_HOST")
+DB_NAME = os.getenv("DB_NAME")
+DB_USER = os.getenv("DB_USER")
+DB_PASS = os.getenv("DB_PASS")
+DB_PORT = os.getenv("DB_PORT")
+
+# Import the SQLAlchemy session dependency
+from app.core.database import get_db_session
+
+def get_db_connection():
+    """Create and return a database connection."""
+    try:
+        conn = psycopg.connect(
+            host=DB_HOST,
+            dbname=DB_NAME,
+            user=DB_USER,
+            password=DB_PASS,
+            port=DB_PORT
+        )
+        return conn
+    except psycopg.OperationalError as e:
+        print(f"Error connecting to database: {e}")
+        traceback.print_exc()
+        return None
+
+# Alias get_db to get_db_session for compatibility with existing code
+get_db = get_db_session
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),

@@ -13,7 +13,11 @@ from app.core.config import settings
 # JWT configuration
 JWT_SECRET = os.getenv("JWT_SECRET")
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM")
-JWT_EXPIRATION = os.getenv("JWT_EXPIRATION")
+# Convert JWT_EXPIRATION to int (default to 60 minutes if not set or not an integer)
+try:
+    JWT_EXPIRATION = int(os.getenv("JWT_EXPIRATION", "60"))
+except ValueError:
+    JWT_EXPIRATION = 60
 
 class UserService:
     """
@@ -88,7 +92,7 @@ class UserService:
                         "username": user[1],
                         "role": user[4]
                     },
-                    expires_delta=timedelta(hours=JWT_EXPIRATION)
+                    expires_delta=timedelta(hours=settings.JWT_EXPIRATION_HOURS)
                 )
                 
                 return {
