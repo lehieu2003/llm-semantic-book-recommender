@@ -13,7 +13,7 @@ from app.core.config import settings
 # JWT configuration
 JWT_SECRET = os.getenv("JWT_SECRET")
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
-JWT_EXPIRATION = int(os.getenv("JWT_EXPIRATION", "1440")) 
+JWT_EXPIRATION = int(os.getenv("JWT_EXPIRATION", "1440"))  # Default 24 hours in minutes
 
 class UserService:
     """
