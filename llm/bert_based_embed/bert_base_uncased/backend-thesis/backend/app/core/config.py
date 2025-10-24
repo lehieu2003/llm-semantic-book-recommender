@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # API Keys
     HUGGINGFACEHUB_API_TOKEN: Optional[str] = None
     MISTRAL_API_KEY: Optional[str] = None
+    
+    # Supabase settings
+    SUPABASE_URL: str = os.getenv("SUPABASE_URL")
+    SUPABASE_KEY: str = os.getenv("SUPABASE_KEY")
     LITELLM_API_KEY: Optional[str] = None
     
     # Database settings

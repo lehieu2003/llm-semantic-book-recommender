@@ -1,16 +1,17 @@
 """
 Models package
 
-This package contains database models for the application. In the future,
-this will include SQLAlchemy ORM models for database integration.
-
-Currently, the application uses in-memory data structures, but this package
-is reserved for database models as the application evolves.
+This package contains database models for the application.
 """
 
-# Future imports of database models will go here
-# For example:
-# from .book import Book
-# from .user import User
+from .user import User
+from .user_chat import UserConnection, ChatConversation, ConversationMember, ChatMessage, BookShare
 
-__all__ = []  # Will include model classes when implemented
+__all__ = [
+    "User",
+    "UserConnection", 
+    "ChatConversation", 
+    "ConversationMember", 
+    "ChatMessage", 
+    "BookShare"
+]

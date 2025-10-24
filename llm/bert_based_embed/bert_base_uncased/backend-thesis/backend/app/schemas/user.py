@@ -2,6 +2,7 @@ from pydantic import BaseModel, EmailStr, Field
 from typing import Optional, List
 from datetime import datetime
 from enum import Enum
+from uuid import UUID
 
 class UserRole(str, Enum):
     """
@@ -51,20 +52,28 @@ class UserInDB(UserBase):
     """
     Schema for user data stored in the database.
     """
-    user_id: str
+    user_id: UUID = Field(alias="id")
     role: UserRole = UserRole.USER
     is_active: bool = True
     last_login: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
+    
+    class Config:
+        orm_mode = True
+        allow_population_by_field_name = True
 
 class User(UserBase):
     """
     Schema for user data returned to the client.
     """
-    user_id: str
+    user_id: UUID = Field(alias="id")
     role: UserRole
     is_active: bool
+    
+    class Config:
+        orm_mode = True
+        allow_population_by_field_name = True
 
 class Token(BaseModel):
     """

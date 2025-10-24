@@ -88,7 +88,7 @@ class UserService:
                         "username": user[1],
                         "role": user[4]
                     },
-                    expires_delta=timedelta(hours=JWT_EXPIRATION)
+                    expires_delta=timedelta(hours=settings.JWT_EXPIRATION_HOURS)
                 )
                 
                 return {
