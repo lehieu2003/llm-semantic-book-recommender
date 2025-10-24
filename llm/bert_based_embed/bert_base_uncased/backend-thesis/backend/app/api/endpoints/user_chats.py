@@ -45,6 +45,76 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
+# User Discovery Endpoints
+@router.get("/users/search", response_model=List[Dict[str, Any]])
+async def search_users(
+    query: Optional[str] = Query(None, description="Search query for username, email, or full name"),
+    limit: int = Query(20, ge=1, le=100, description="Maximum number of results"),
+    offset: int = Query(0, ge=0, description="Offset for pagination"),
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Search for users to connect with.
+    
+    Search by username, email, or full name. Results include connection status.
+    Excludes the current user from results.
+    """
+    try:
+        return user_chat_service.search_users(
+            db=db,
+            current_user_id=current_user["user_id"],
+            query=query,
+            limit=limit,
+            offset=offset
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to search users: {str(e)}")
+
+
+@router.get("/users/suggested", response_model=List[Dict[str, Any]])
+async def get_suggested_users(
+    limit: int = Query(10, ge=1, le=50, description="Maximum number of suggestions"),
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Get suggested users to connect with.
+    
+    Returns users who are not yet connected with the current user.
+    """
+    try:
+        return user_chat_service.get_suggested_users(
+            db=db,
+            current_user_id=current_user["user_id"],
+            limit=limit
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get suggested users: {str(e)}")
+
+
+@router.get("/users/{user_id}", response_model=Dict[str, Any])
+async def get_user_details(
+    user_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Get details of a specific user by ID.
+    
+    Returns public profile information.
+    """
+    try:
+        user = user_chat_service.get_user_by_id(db, user_id)
+        if not user:
+            raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="User not found")
+        return user
+    except HTTPException as e:
+        raise e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get user details: {str(e)}")
+
+
 # User Connections (Friends) Endpoints
 @router.post("/connections", response_model=schemas.UserConnection, status_code=HTTP_201_CREATED)
 async def create_connection(

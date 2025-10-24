@@ -12,7 +12,122 @@ from app.models.user_chat import (
     BookShare,
     ConversationRole
 )
+from app.models.user import User
 from app.schemas import user_chat as schemas
+
+
+# User Search and Discovery Services
+def search_users(
+    db: Session, 
+    current_user_id: UUID,
+    query: Optional[str] = None, 
+    limit: int = 20,
+    offset: int = 0
+) -> List[Dict[str, Any]]:
+    """
+    Search for users by username, email, or full name.
+    Excludes the current user from results.
+    Also includes connection status with each user.
+    """
+    # Build base query
+    search_query = db.query(User).filter(
+        User.id != current_user_id,  # Exclude current user
+        User.is_active == True  # Only active users
+    )
+    
+    # Apply search filter if provided
+    if query and query.strip():
+        search_pattern = f"%{query.strip()}%"
+        search_query = search_query.filter(
+            or_(
+                User.username.ilike(search_pattern),
+                User.email.ilike(search_pattern),
+                User.full_name.ilike(search_pattern)
+            )
+        )
+    
+    # Apply pagination
+    users = search_query.offset(offset).limit(limit).all()
+    
+    # For each user, get connection status
+    result = []
+    for user in users:
+        # Check connection status
+        connection = db.query(UserConnection).filter(
+            or_(
+                and_(UserConnection.user_id == current_user_id, UserConnection.connected_user_id == user.id),
+                and_(UserConnection.user_id == user.id, UserConnection.connected_user_id == current_user_id)
+            )
+        ).first()
+        
+        user_dict = {
+            "id": str(user.id),
+            "username": user.username,
+            "email": user.email,
+            "full_name": user.full_name,
+            "avatar_url": user.avatar_url,
+            "created_at": user.created_at.isoformat() if user.created_at else None,
+            "connection_status": connection.status if connection else None,
+            "connection_id": str(connection.id) if connection else None,
+            # Determine if current user is the one who sent the request
+            "is_request_sender": connection.user_id == current_user_id if connection else None
+        }
+        result.append(user_dict)
+    
+    return result
+
+
+def get_user_by_id(db: Session, user_id: UUID) -> Optional[Dict[str, Any]]:
+    """Get user details by ID"""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        return None
+    
+    return {
+        "id": str(user.id),
+        "username": user.username,
+        "email": user.email,
+        "full_name": user.full_name,
+        "avatar_url": user.avatar_url,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+        "last_login": user.last_login.isoformat() if user.last_login else None,
+    }
+
+
+def get_suggested_users(db: Session, current_user_id: UUID, limit: int = 10) -> List[Dict[str, Any]]:
+    """
+    Get suggested users to connect with.
+    Returns users who are not yet connected with the current user.
+    """
+    # Get all user IDs that current user is already connected with
+    connected_user_ids = db.query(UserConnection.connected_user_id).filter(
+        UserConnection.user_id == current_user_id
+    ).union(
+        db.query(UserConnection.user_id).filter(
+            UserConnection.connected_user_id == current_user_id
+        )
+    ).subquery()
+    
+    # Find users not in connections and not the current user
+    suggested_users = db.query(User).filter(
+        User.id != current_user_id,
+        User.is_active == True,
+        ~User.id.in_(connected_user_ids)
+    ).limit(limit).all()
+    
+    result = []
+    for user in suggested_users:
+        user_dict = {
+            "id": str(user.id),
+            "username": user.username,
+            "email": user.email,
+            "full_name": user.full_name,
+            "avatar_url": user.avatar_url,
+            "created_at": user.created_at.isoformat() if user.created_at else None,
+        }
+        result.append(user_dict)
+    
+    return result
 
 
 
@@ -162,6 +277,8 @@ def get_direct_conversation(db: Session, user_id: UUID, other_user_id: UUID) -> 
 
 def get_user_conversations(db: Session, user_id: UUID) -> List[Dict[str, Any]]:
     """Get all conversations for a user with latest message"""
+    from datetime import datetime, timezone
+    
     # Get all conversations where user is a member
     member_convs = db.query(
         ConversationMember.conversation_id
@@ -200,17 +317,47 @@ def get_user_conversations(db: Session, user_id: UUID) -> List[Dict[str, Any]]:
                 ChatMessage.sender_id != user_id,
                 ChatMessage.is_deleted == False
             ).count()
+        elif not member or not member.last_read_at:
+            # If user hasn't read anything yet, count all messages from others
+            unread_count = db.query(ChatMessage).filter(
+                ChatMessage.conversation_id == conv.id,
+                ChatMessage.sender_id != user_id,
+                ChatMessage.is_deleted == False
+            ).count()
         
-        # Format response
+        # Convert SQLAlchemy models to dict for serialization
         conv_dict = {
-            "conversation": conv,
-            "latest_message": latest_message,
+            "conversation": {
+                "id": str(conv.id),
+                "name": conv.name,
+                "is_group": conv.is_group,
+                "created_by": str(conv.created_by) if conv.created_by else None,
+                "description": conv.description,
+                "avatar_url": conv.avatar_url,
+                "created_at": conv.created_at.isoformat() if conv.created_at else None,
+                "updated_at": conv.updated_at.isoformat() if conv.updated_at else None,
+            },
+            "latest_message": {
+                "id": str(latest_message.id),
+                "conversation_id": str(latest_message.conversation_id),
+                "sender_id": str(latest_message.sender_id),
+                "content": latest_message.content,
+                "is_edited": latest_message.is_edited,
+                "is_deleted": latest_message.is_deleted,
+                "created_at": latest_message.created_at.isoformat() if latest_message.created_at else None,
+                "updated_at": latest_message.updated_at.isoformat() if latest_message.updated_at else None,
+            } if latest_message else None,
             "unread_count": unread_count
         }
         result.append(conv_dict)
     
-    # Sort by latest message
-    result.sort(key=lambda x: x["latest_message"].created_at if x["latest_message"] else None, reverse=True)
+    # Sort by latest message (conversations with messages first, then by created_at)
+    # Use a datetime.min equivalent for conversations without messages
+    result.sort(
+        key=lambda x: x["latest_message"]["created_at"] if x["latest_message"] else datetime.min.replace(tzinfo=timezone.utc).isoformat(), 
+        reverse=True
+    )
+    return result
     return result
 
 
