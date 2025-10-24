@@ -3,6 +3,7 @@ from typing import Optional, List
 from uuid import UUID
 
 from pydantic import BaseModel, Field, validator
+from app.models.user_chat import ConversationRole
 
 
 class UserConnectionBase(BaseModel):
@@ -33,7 +34,6 @@ class ChatConversationBase(BaseModel):
     is_group: bool = False
     description: Optional[str] = None
     avatar_url: Optional[str] = None
-    is_reading_club: bool = False
 
 
 class ChatConversationCreate(ChatConversationBase):
@@ -59,7 +59,7 @@ class ChatConversation(ChatConversationBase):
 
 class ConversationMemberBase(BaseModel):
     user_id: UUID
-    role: str = "member"
+    role: ConversationRole = ConversationRole.MEMBER
 
 
 class ConversationMemberCreate(ConversationMemberBase):
@@ -67,7 +67,7 @@ class ConversationMemberCreate(ConversationMemberBase):
 
 
 class ConversationMemberUpdate(BaseModel):
-    role: Optional[str] = None
+    role: Optional[ConversationRole] = None
     last_read_at: Optional[datetime] = None
 
 
@@ -112,7 +112,7 @@ class ChatMessage(ChatMessageBase):
 
 
 class BookShareBase(BaseModel):
-    book_id: UUID
+    book_id: str  # Changed from UUID to str to match ISBN13
     comment: Optional[str] = None
 
 
@@ -130,34 +130,6 @@ class BookShare(BookShareBase):
         orm_mode = True
 
 
-class ReadingClubBookBase(BaseModel):
-    book_id: UUID
-    status: str = "current"
-    start_date: Optional[datetime] = None
-    end_date: Optional[datetime] = None
-
-
-class ReadingClubBookCreate(ReadingClubBookBase):
-    pass
-
-
-class ReadingClubBookUpdate(BaseModel):
-    status: Optional[str] = None
-    start_date: Optional[datetime] = None
-    end_date: Optional[datetime] = None
-
-
-class ReadingClubBook(ReadingClubBookBase):
-    id: UUID
-    club_id: UUID
-    added_by: Optional[UUID]
-    created_at: datetime
-    book: Optional["Book"] = None  # Will be populated from book.py schema
-
-    class Config:
-        orm_mode = True
-
-
 # Circular imports for forward refs
 from .user import User
 from .book import Book
@@ -166,4 +138,3 @@ ChatConversation.update_forward_refs()
 ConversationMember.update_forward_refs()
 ChatMessage.update_forward_refs()
 BookShare.update_forward_refs()
-ReadingClubBook.update_forward_refs()

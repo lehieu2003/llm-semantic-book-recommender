@@ -5,11 +5,12 @@ from sqlalchemy.orm import Session
 from starlette.status import HTTP_201_CREATED, HTTP_404_NOT_FOUND, HTTP_403_FORBIDDEN
 
 from app.api.dependencies import get_current_user, get_db
-from app.schemas.user import User as UserSchema
 from app.schemas import user_chat as schemas
 from app.services import user_chat_service
 from app.core.security import validate_token
 from app.services.user_chat_service import get_user_connections as get_user_connections_service
+from app.services.supabase_realtime_service import supabase_realtime
+from app.models.user_chat import ConversationRole
 
 router = APIRouter()
 
@@ -49,7 +50,7 @@ manager = ConnectionManager()
 async def create_connection(
     connection: schemas.UserConnectionCreate,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Create a new connection request between users.
@@ -59,7 +60,7 @@ async def create_connection(
     try:
         result = user_chat_service.create_connection_request(
             db=db, 
-            user_id=current_user.user_id, 
+            user_id=current_user["user_id"], 
             target_user_id=connection.connected_user_id
         )
         return result
@@ -72,7 +73,7 @@ async def update_connection(
     connection_id: UUID,
     update_data: schemas.UserConnectionUpdate,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Update a connection status (accept, reject, block).
@@ -93,7 +94,7 @@ async def update_connection(
 async def get_connections(
     status: Optional[str] = Query(None, description="Filter connections by status: pending, accepted, rejected, blocked"),
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Get all connections for the current user.
@@ -101,7 +102,7 @@ async def get_connections(
     Optionally filter by status: pending, accepted, rejected, blocked
     """
     try:
-        return user_chat_service.get_user_connections(db, current_user.user_id, status)
+        return user_chat_service.get_user_connections(db, current_user["user_id"], status)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to retrieve connections: {str(e)}")
 
@@ -110,7 +111,7 @@ async def get_connections(
 async def get_connection_with_user(
     user_id: UUID,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Get connection between current user and specified user.
@@ -118,7 +119,7 @@ async def get_connection_with_user(
     Returns the connection object if it exists, otherwise returns null.
     """
     try:
-        return user_chat_service.get_connection_between_users(db, current_user.user_id, user_id)
+        return user_chat_service.get_connection_between_users(db, current_user["user_id"], user_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to retrieve connection: {str(e)}")
 
@@ -128,7 +129,7 @@ async def get_connection_with_user(
 async def create_conversation(
     conversation_data: schemas.ChatConversationCreate,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Create a new conversation (group or direct).
@@ -137,7 +138,7 @@ async def create_conversation(
     For group conversations, at least one member besides the creator is required.
     """
     try:
-        return user_chat_service.create_conversation(db, current_user.user_id, conversation_data)
+        return user_chat_service.create_conversation(db, current_user["user_id"], conversation_data)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to create conversation: {str(e)}")
 
@@ -146,7 +147,7 @@ async def create_conversation(
 async def get_conversation(
     conversation_id: UUID,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Get a specific conversation by ID.
@@ -168,7 +169,7 @@ async def get_conversation(
 async def get_direct_conversation(
     user_id: UUID,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Get or create a direct (1:1) conversation with another user.
@@ -177,7 +178,7 @@ async def get_direct_conversation(
     Otherwise, a new one will be created.
     """
     try:
-        return user_chat_service.get_direct_conversation(db, current_user.user_id, user_id)
+        return user_chat_service.get_direct_conversation(db, current_user["user_id"], user_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get or create direct conversation: {str(e)}")
 
@@ -185,7 +186,7 @@ async def get_direct_conversation(
 @router.get("/conversations", response_model=List[Dict[str, Any]])
 async def get_user_conversations(
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Get all conversations for the current user.
@@ -193,7 +194,7 @@ async def get_user_conversations(
     Returns a list of conversations with the latest message and unread count.
     """
     try:
-        return user_chat_service.get_user_conversations(db, current_user.user_id)
+        return user_chat_service.get_user_conversations(db, current_user["user_id"])
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to retrieve conversations: {str(e)}")
 
@@ -203,7 +204,7 @@ async def update_conversation(
     conversation_id: UUID,
     update_data: schemas.ChatConversationUpdate,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Update a conversation's details (name, description, avatar).
@@ -226,7 +227,7 @@ async def add_conversation_member(
     conversation_id: UUID,
     member_data: schemas.ConversationMemberCreate,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Add a member to a conversation.
@@ -252,7 +253,7 @@ async def remove_conversation_member(
     conversation_id: UUID,
     user_id: UUID,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Remove a member from a conversation.
@@ -276,9 +277,9 @@ async def remove_conversation_member(
 async def update_member_role(
     conversation_id: UUID,
     user_id: UUID,
-    role: str = Query(..., description="The new role: admin, member"),
+    role: ConversationRole = Query(..., description="The new role: admin, member"),
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Update a member's role in a conversation.
@@ -306,7 +307,7 @@ async def update_member_role(
 async def mark_conversation_as_read(
     conversation_id: UUID,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Mark all messages in a conversation as read for the current user.
@@ -314,7 +315,7 @@ async def mark_conversation_as_read(
     Updates the read timestamp for the user in this conversation.
     """
     try:
-        success = user_chat_service.mark_conversation_as_read(db, conversation_id, current_user.user_id)
+        success = user_chat_service.mark_conversation_as_read(db, conversation_id, current_user["user_id"])
         if not success:
             raise HTTPException(
                 status_code=HTTP_404_NOT_FOUND, 
@@ -335,7 +336,7 @@ async def create_message(
     conversation_id: UUID,
     message_data: schemas.ChatMessageCreate,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Create a new message in a conversation.
@@ -344,12 +345,27 @@ async def create_message(
     Optional book sharing functionality is available.
     """
     try:
-        message, book_share = user_chat_service.create_message(db, current_user.user_id, conversation_id, message_data)
+        # Create message via service (saves to local database)
+        message, book_share = user_chat_service.create_message(db, current_user["user_id"], conversation_id, message_data)
         if not message:
             raise HTTPException(
                 status_code=HTTP_404_NOT_FOUND, 
                 detail="Conversation not found or user is not a member"
             )
+        
+        # Also send via Supabase Realtime for real-time updates
+        try:
+            await supabase_realtime.send_message(
+                conversation_id=conversation_id,
+                user_id=current_user["user_id"],
+                content=message_data.content,
+                book_id=message_data.book_id,
+                book_comment=message_data.book_comment
+            )
+        except Exception as realtime_error:
+            # Log but don't fail the request if realtime fails
+            print(f"Realtime message send failed: {realtime_error}")
+        
         return message
     except HTTPException as e:
         raise e
@@ -366,7 +382,7 @@ async def get_conversation_messages(
     limit: int = Query(50, ge=1, le=100, description="Number of messages to retrieve"),
     before_id: Optional[UUID] = Query(None, description="Message ID to paginate before"),
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Get messages in a conversation with pagination.
@@ -387,7 +403,7 @@ async def update_message(
     message_id: UUID,
     update_data: schemas.ChatMessageUpdate,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Update a message's content.
@@ -395,7 +411,7 @@ async def update_message(
     Users can only edit their own messages.
     """
     try:
-        message = user_chat_service.update_message(db, message_id, current_user.user_id, update_data)
+        message = user_chat_service.update_message(db, message_id, current_user["user_id"], update_data)
         if not message:
             raise HTTPException(
                 status_code=HTTP_404_NOT_FOUND, 
@@ -415,7 +431,7 @@ async def update_message(
 async def delete_message(
     message_id: UUID,
     db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
     """
     Delete a message (soft delete).
@@ -423,7 +439,7 @@ async def delete_message(
     Users can only delete their own messages.
     """
     try:
-        success = user_chat_service.delete_message(db, message_id, current_user.user_id)
+        success = user_chat_service.delete_message(db, message_id, current_user["user_id"])
         if not success:
             raise HTTPException(
                 status_code=HTTP_404_NOT_FOUND, 
@@ -436,105 +452,6 @@ async def delete_message(
             status_code=500, 
             detail=f"Failed to delete message: {str(e)}"
         )
-
-
-# Reading Club Endpoints
-@router.post("/clubs/{club_id}/books", response_model=schemas.ReadingClubBook, status_code=HTTP_201_CREATED)
-async def add_club_book(
-    club_id: UUID,
-    book_data: schemas.ReadingClubBookCreate,
-    db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
-):
-    """
-    Add a book to a reading club.
-    
-    Users with admin role in the club can add books.
-    """
-    try:
-        club_book = user_chat_service.add_club_book(db, club_id, current_user.user_id, book_data)
-        if not club_book:
-            raise HTTPException(
-                status_code=HTTP_404_NOT_FOUND, 
-                detail="Club not found or you don't have permission to add books"
-            )
-        return club_book
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Failed to add book to club: {str(e)}"
-        )
-
-
-@router.put("/clubs/books/{club_book_id}", response_model=schemas.ReadingClubBook)
-async def update_club_book(
-    club_book_id: UUID,
-    update_data: schemas.ReadingClubBookUpdate,
-    db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
-):
-    """
-    Update a reading club book.
-    
-    Can update reading progress, schedule, and discussion prompts.
-    """
-    try:
-        club_book = user_chat_service.update_club_book(db, club_book_id, update_data)
-        if not club_book:
-            raise HTTPException(
-                status_code=HTTP_404_NOT_FOUND, 
-                detail="Club book not found"
-            )
-        return club_book
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Failed to update club book: {str(e)}"
-        )
-
-
-@router.get("/clubs/{club_id}/books", response_model=List[schemas.ReadingClubBook])
-async def get_club_books(
-    club_id: UUID,
-    db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
-):
-    """
-    Get all books for a specific reading club.
-    
-    Returns a list of books with reading progress, schedule and discussion information.
-    """
-    try:
-        return user_chat_service.get_club_books(db, club_id)
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Failed to retrieve club books: {str(e)}"
-        )
-
-
-@router.get("/clubs", response_model=List[schemas.ChatConversation])
-async def get_reading_clubs(
-    db: Session = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_user)
-):
-    """
-    Get all reading clubs for the current user.
-    
-    Returns all conversations marked as reading clubs where the user is a member.
-    """
-    try:
-        return user_chat_service.get_reading_clubs_for_user(db, current_user.user_id)
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Failed to retrieve reading clubs: {str(e)}"
-        )
-
 
 # WebSocket endpoint for real-time chat
 @router.websocket("/ws/{conversation_id}")
@@ -565,18 +482,31 @@ async def websocket_endpoint(
         # Connect to WebSocket
         await manager.connect(websocket, user_id, conversation_id)
         
+        # Subscribe to Supabase Realtime for this conversation
+        async def realtime_callback(message_data):
+            """Forward realtime messages to WebSocket"""
+            try:
+                await websocket.send_json({
+                    "type": "new_message",
+                    "data": message_data
+                })
+            except Exception as e:
+                print(f"Failed to send realtime message to WebSocket: {e}")
+        
+        await supabase_realtime.subscribe_to_conversation(conversation_id, realtime_callback)
+        
         try:
-            # Wait for messages
+            # Wait for messages from client
             while True:
                 data = await websocket.receive_text()
-                # Process message logic here
-                # For example, broadcast to other users in conversation
-                await manager.broadcast_to_conversation(
-                    {"message": data, "sender_id": user_id}, 
-                    conversation_id,
-                    exclude_user_id=user_id
-                )
+                # Echo back or process as needed
+                await websocket.send_json({
+                    "type": "echo",
+                    "message": f"Received: {data}"
+                })
         except WebSocketDisconnect:
+            # Cleanup: unsubscribe from realtime and disconnect WebSocket
+            await supabase_realtime.unsubscribe_from_conversation(conversation_id, realtime_callback)
             manager.disconnect(user_id, conversation_id)
     except Exception as e:
         # Handle any errors
@@ -622,3 +552,45 @@ async def websocket_endpoint(
         # Handle other exceptions
         print(f"WebSocket error: {e}")
         manager.disconnect(user_id, conversation_id)
+
+
+@router.post("/conversations/{conversation_id}/messages/realtime")
+async def send_realtime_message(
+    conversation_id: UUID,
+    message_data: schemas.ChatMessageCreate,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Send a message via Supabase Realtime only (for testing).
+    
+    This endpoint sends messages directly through Supabase Realtime
+    without saving to the local database. Useful for testing realtime functionality.
+    """
+    try:
+        result = await supabase_realtime.send_message(
+            conversation_id=conversation_id,
+            user_id=current_user["user_id"],
+            content=message_data.content,
+            book_id=message_data.book_id,
+            book_comment=message_data.book_comment
+        )
+        
+        if result:
+            return {"success": True, "message": "Message sent via realtime", "data": result}
+        else:
+            raise HTTPException(status_code=500, detail="Failed to send realtime message")
+            
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Realtime error: {str(e)}")
+
+
+@router.get("/realtime/test")
+async def test_realtime_connection():
+    """Test Supabase Realtime connection"""
+    try:
+        if supabase_realtime.supabase:
+            return {"status": "connected", "message": "Supabase Realtime is ready"}
+        else:
+            return {"status": "disconnected", "message": "Supabase Realtime not initialized"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}

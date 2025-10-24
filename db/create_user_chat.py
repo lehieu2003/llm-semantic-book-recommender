@@ -57,7 +57,6 @@ def create_user_chat_tables():
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
             description TEXT,
             avatar_url VARCHAR(255),
-            is_reading_club BOOLEAN DEFAULT FALSE,
             FOREIGN KEY (created_by) REFERENCES users(user_id) ON DELETE SET NULL
         );
         """,
@@ -91,28 +90,16 @@ def create_user_chat_tables():
         CREATE TABLE IF NOT EXISTS book_shares (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             message_id UUID NOT NULL,
+            shared_by_user_id UUID NOT NULL,
             book_id VARCHAR(13) NOT NULL,
             comment TEXT,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE,
+            FOREIGN KEY (shared_by_user_id) REFERENCES users(user_id) ON DELETE CASCADE,
             FOREIGN KEY (book_id) REFERENCES books(isbn13) ON DELETE CASCADE
         );
         """,
-        """
-        CREATE TABLE IF NOT EXISTS reading_club_books (
-            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-            club_id UUID NOT NULL,
-            book_id VARCHAR(13) NOT NULL,
-            added_by UUID,
-            status VARCHAR(20) DEFAULT 'current',
-            start_date TIMESTAMP WITH TIME ZONE,
-            end_date TIMESTAMP WITH TIME ZONE,
-            created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (club_id) REFERENCES chat_conversations(id) ON DELETE CASCADE,
-            FOREIGN KEY (book_id) REFERENCES books(isbn13) ON DELETE CASCADE,
-            FOREIGN KEY (added_by) REFERENCES users(user_id) ON DELETE SET NULL
-        );
-        """,
+
         # Tạo indexes cho hiệu suất truy vấn tốt hơn
         """
         CREATE INDEX IF NOT EXISTS idx_user_connections_user_id ON user_connections(user_id);
@@ -139,14 +126,12 @@ def create_user_chat_tables():
         CREATE INDEX IF NOT EXISTS idx_book_shares_message_id ON book_shares(message_id);
         """,
         """
+        CREATE INDEX IF NOT EXISTS idx_book_shares_shared_by_user_id ON book_shares(shared_by_user_id);
+        """,
+        """
         CREATE INDEX IF NOT EXISTS idx_book_shares_book_id ON book_shares(book_id);
         """,
-        """
-        CREATE INDEX IF NOT EXISTS idx_reading_club_books_club_id ON reading_club_books(club_id);
-        """,
-        """
-        CREATE INDEX IF NOT EXISTS idx_reading_club_books_book_id ON reading_club_books(book_id);
-        """
+
     )
     
     conn = None

@@ -10,7 +10,7 @@ from app.models.user_chat import (
     ConversationMember, 
     ChatMessage,
     BookShare,
-    ReadingClubBook
+    ConversationRole
 )
 from app.schemas import user_chat as schemas
 
@@ -93,8 +93,7 @@ def create_conversation(db: Session, user_id: UUID, conversation_data: schemas.C
         is_group=conversation_data.is_group,
         created_by=user_id,
         description=conversation_data.description,
-        avatar_url=conversation_data.avatar_url,
-        is_reading_club=conversation_data.is_reading_club
+        avatar_url=conversation_data.avatar_url
     )
     db.add(conversation)
     db.flush()
@@ -103,7 +102,7 @@ def create_conversation(db: Session, user_id: UUID, conversation_data: schemas.C
     creator_member = ConversationMember(
         conversation_id=conversation.id,
         user_id=user_id,
-        role="admin"
+        role=ConversationRole.ADMIN
     )
     db.add(creator_member)
     
@@ -113,7 +112,7 @@ def create_conversation(db: Session, user_id: UUID, conversation_data: schemas.C
             member = ConversationMember(
                 conversation_id=conversation.id,
                 user_id=member_id,
-                role="member"
+                role=ConversationRole.MEMBER
             )
             db.add(member)
     
@@ -272,7 +271,7 @@ def remove_conversation_member(db: Session, conversation_id: UUID, user_id: UUID
     return True
 
 
-def update_member_role(db: Session, conversation_id: UUID, user_id: UUID, role: str) -> Optional[ConversationMember]:
+def update_member_role(db: Session, conversation_id: UUID, user_id: UUID, role: ConversationRole) -> Optional[ConversationMember]:
     """Update a member's role in a conversation"""
     member = db.query(ConversationMember).filter(
         ConversationMember.conversation_id == conversation_id,
@@ -409,90 +408,4 @@ def delete_message(db: Session, message_id: UUID, user_id: UUID) -> bool:
     return True
 
 
-# Reading Club Books Services
-def add_club_book(
-    db: Session, 
-    club_id: UUID, 
-    user_id: UUID, 
-    book_data: schemas.ReadingClubBookCreate
-) -> Optional[ReadingClubBook]:
-    """Add a book to a reading club"""
-    # Check if user is admin of club
-    member = db.query(ConversationMember).filter(
-        ConversationMember.conversation_id == club_id,
-        ConversationMember.user_id == user_id,
-        ConversationMember.role == "admin"
-    ).first()
-    
-    if not member:
-        return None
-    
-    # Check if conversation is a reading club
-    club = db.query(ChatConversation).filter(
-        ChatConversation.id == club_id,
-        ChatConversation.is_reading_club == True
-    ).first()
-    
-    if not club:
-        return None
-    
-    # Add book to club
-    club_book = ReadingClubBook(
-        club_id=club_id,
-        book_id=book_data.book_id,
-        added_by=user_id,
-        status=book_data.status,
-        start_date=book_data.start_date,
-        end_date=book_data.end_date
-    )
-    db.add(club_book)
-    db.commit()
-    db.refresh(club_book)
-    return club_book
-
-
-def update_club_book(
-    db: Session, 
-    club_book_id: UUID, 
-    update_data: schemas.ReadingClubBookUpdate
-) -> Optional[ReadingClubBook]:
-    """Update a reading club book"""
-    club_book = db.query(ReadingClubBook).filter(ReadingClubBook.id == club_book_id).first()
-    if not club_book:
-        return None
-    
-    if update_data.status is not None:
-        club_book.status = update_data.status
-    if update_data.start_date is not None:
-        club_book.start_date = update_data.start_date
-    if update_data.end_date is not None:
-        club_book.end_date = update_data.end_date
-    
-    db.commit()
-    db.refresh(club_book)
-    return club_book
-
-
-def get_club_books(db: Session, club_id: UUID) -> List[ReadingClubBook]:
-    """Get books for a reading club"""
-    return db.query(ReadingClubBook).filter(
-        ReadingClubBook.club_id == club_id
-    ).options(
-        joinedload(ReadingClubBook.book)
-    ).all()
-
-
-def get_reading_clubs_for_user(db: Session, user_id: UUID) -> List[ChatConversation]:
-    """Get all reading clubs a user is a member of"""
-    member_clubs = db.query(
-        ConversationMember.conversation_id
-    ).filter(
-        ConversationMember.user_id == user_id
-    ).subquery()
-    
-    return db.query(ChatConversation).filter(
-        ChatConversation.id.in_(member_clubs),
-        ChatConversation.is_reading_club == True
-    ).options(
-        joinedload(ChatConversation.members).joinedload(ConversationMember.user)
-    ).all()
+# End of chat services

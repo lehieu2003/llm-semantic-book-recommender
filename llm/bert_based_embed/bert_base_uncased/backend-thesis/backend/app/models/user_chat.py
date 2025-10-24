@@ -1,13 +1,19 @@
 """
 User Chat Models for SQLAlchemy
 """
-from sqlalchemy import Column, ForeignKey, String, Text, Boolean, DateTime
+from sqlalchemy import Column, ForeignKey, String, Text, Boolean, DateTime, Enum
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 import uuid
+import enum
 
 from app.core.database import Base
+
+
+class ConversationRole(enum.Enum):
+    ADMIN = "admin"
+    MEMBER = "member"
 
 
 class UserConnection(Base):
@@ -15,15 +21,15 @@ class UserConnection(Base):
     __tablename__ = "user_connections"
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    connected_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
+    connected_user_id = Column(UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
     status = Column(String(20), nullable=False, default="pending")  # pending, accepted, rejected, blocked
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
     
     # Relationships
-    user = relationship("User", foreign_keys=[user_id], back_populates="connections")
-    connected_user = relationship("User", foreign_keys=[connected_user_id], back_populates="connected_by")
+    user = relationship("User", foreign_keys="[UserConnection.user_id]", back_populates="connections")
+    connected_user = relationship("User", foreign_keys="[UserConnection.connected_user_id]", back_populates="connected_by")
 
 
 class ChatConversation(Base):
@@ -33,19 +39,17 @@ class ChatConversation(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name = Column(String(100), nullable=True)  # Name for group chats, NULL for 1-1 chats
     is_group = Column(Boolean, default=False)
-    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
     # Group settings
     description = Column(Text, nullable=True)
     avatar_url = Column(String(255), nullable=True)
-    is_reading_club = Column(Boolean, default=False)  # Special flag for reading clubs
     
     # Relationships
     creator = relationship("User", back_populates="created_conversations")
     members = relationship("ConversationMember", back_populates="conversation")
     messages = relationship("ChatMessage", back_populates="conversation")
-    club_books = relationship("ReadingClubBook", back_populates="club")
 
 
 class ConversationMember(Base):
@@ -54,8 +58,8 @@ class ConversationMember(Base):
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     conversation_id = Column(UUID(as_uuid=True), ForeignKey("chat_conversations.id", ondelete="CASCADE"), nullable=False)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    role = Column(String(20), nullable=False, default="member")  # admin, member
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
+    role = Column(Enum(ConversationRole, name='conversation_role', values_callable=lambda x: [e.value for e in x]), nullable=False, default=ConversationRole.MEMBER)
     joined_at = Column(DateTime(timezone=True), server_default=func.now())
     last_read_at = Column(DateTime(timezone=True), nullable=True)
     
@@ -70,7 +74,7 @@ class ChatMessage(Base):
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     conversation_id = Column(UUID(as_uuid=True), ForeignKey("chat_conversations.id", ondelete="CASCADE"), nullable=False)
-    sender_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    sender_id = Column(UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
     content = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -89,29 +93,14 @@ class BookShare(Base):
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     message_id = Column(UUID(as_uuid=True), ForeignKey("chat_messages.id", ondelete="CASCADE"), nullable=False)
-    book_id = Column(UUID(as_uuid=True), ForeignKey("books.id", ondelete="CASCADE"), nullable=False)
+    shared_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
+    book_id = Column(String(13), ForeignKey("books.isbn13", ondelete="CASCADE"), nullable=False)
     comment = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     
     # Relationships
     message = relationship("ChatMessage", back_populates="shared_book")
-    book = relationship("Book", back_populates="shares")
+    shared_by_user = relationship("User", back_populates="book_shares")
+    # book = relationship("Book", back_populates="shares")  # Comment out until Book model is created
 
 
-class ReadingClubBook(Base):
-    """Books associated with reading clubs"""
-    __tablename__ = "reading_club_books"
-    
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    club_id = Column(UUID(as_uuid=True), ForeignKey("chat_conversations.id", ondelete="CASCADE"), nullable=False)
-    book_id = Column(UUID(as_uuid=True), ForeignKey("books.id", ondelete="CASCADE"), nullable=False)
-    added_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    status = Column(String(20), default="current")  # current, upcoming, completed
-    start_date = Column(DateTime(timezone=True), nullable=True)
-    end_date = Column(DateTime(timezone=True), nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-    
-    # Relationships
-    club = relationship("ChatConversation", back_populates="club_books")
-    book = relationship("Book", back_populates="reading_clubs")
-    added_by_user = relationship("User", back_populates="added_club_books")
