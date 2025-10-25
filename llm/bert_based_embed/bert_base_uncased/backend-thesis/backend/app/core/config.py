@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRATION_HOURS: int = 24
     
+    # Google OAuth Settings
+    GOOGLE_CLIENT_ID: Optional[str] = None
+    GOOGLE_CLIENT_SECRET: Optional[str] = None
+    GOOGLE_REDIRECT_URI: str = "https://gprayrwxepherjifncqm.supabase.co/auth/v1/callback"
+    
     # Server settings
     BASE_URL: str = "http://localhost:8000"
     

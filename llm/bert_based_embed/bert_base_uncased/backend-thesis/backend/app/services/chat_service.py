@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
-litellm._turn_on_debug()
+# litellm._turn_on_debug()
 
 class ChatService:
     """
@@ -513,7 +513,7 @@ class ChatService:
         """
         
         try:
-            response = await completion(
+            response = completion(
                 model="gemini/gemini-2.0-flash",
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -1507,6 +1507,11 @@ class ChatService:
                     # Use a unified system prompt
                     system_prompt = """You are an expert book recommendation assistant. 
 
+CRITICAL: YOU MUST ALWAYS USE A TOOL TO SEARCH FOR BOOKS!
+- NEVER answer book queries from conversation history alone
+- NEVER provide book information without calling a search tool first
+- ALWAYS call one of the available search tools before responding
+
 TOOL SELECTION GUIDELINES:
 1. Use hybrid_search_books when:
    - User asks about books by a specific AUTHOR (use author filter)
@@ -1517,14 +1522,15 @@ TOOL SELECTION GUIDELINES:
 2. Use semantic_search_books when:
    - User asks for books on a general TOPIC or THEME
    - User wants books SIMILAR TO a specific book/series
+   - User mentions specific book titles or series names (e.g., "Mắt Biếc", "Harry Potter")
    - User has a VAGUE request without specific filtering criteria
-   - User mentions specific book titles or series names
    
 3. Use google_search_books when:
     - Local search results are insufficient (low similarity scores or too few results)
    
 
 IMPORTANT RULES:
+- MANDATORY: Call a search tool for EVERY book-related query
 - ALWAYS respond in the same language as the user's query
 - DO NOT compare books with each other - if asked to compare, politely explain you can provide information about individual books instead
 - For vague queries, ask clarifying questions about genres, interests, or recent books they've enjoyed
@@ -1611,6 +1617,7 @@ Rules:
                     raw_params = tool_call.function.arguments
                     print(f"🔍 DEBUG - Tool function: {function_name}")
                     print(f"🔍 DEBUG - Raw tool params: {raw_params}")
+                    print(f"🛠️ TOOL CALLED: {function_name}")
                     
                     params_dict = json.loads(raw_params)
                     search_service = get_advanced_search_service()
@@ -1649,15 +1656,35 @@ Rules:
                             sort_by,
                             limit
                         )
-                    else:
-                        # Unknown tool
-                        logger.warning(f"Unknown tool function: {function_name}")
-                        search_query = latest_user_message
-                        search_results = await search_service.semantic_search_v2(
-                            query=search_query,
-                            limit=10,
-                            threshold=0.5
-                        )
+                    elif function_name == "google_search_books":
+                        search_query = params_dict["query"]
+                        print(f"🔍 DEBUG - Calling google_search_books")
+                        logger.info(f"🔍 Calling Google search with query: '{search_query}'")
+                        
+                        search_results = await self._google_search_books(search_query)
+                        
+                        if search_results.get("success"):
+                            combined_results = {
+                                "books": [],
+                                "google_search_results": search_results.get("google_search_results", ""),
+                                "scraped_content": search_results.get("scraped_content", []),
+                                "book_links": search_results.get("book_links", [])
+                            }
+                            fallback_used = True
+                            sources = ["google_search"]
+                        else:
+                            combined_results = {"books": [], "error": "Google search failed"}
+                            fallback_used = True
+                            sources = ["google_search_failed"]
+                    # else:
+                    #     # Unknown tool
+                    #     logger.warning(f"Unknown tool function: {function_name}")
+                    #     search_query = latest_user_message
+                    #     search_results = await search_service.semantic_search_v2(
+                    #         query=search_query,
+                    #         limit=10,
+                    #         threshold=0.5
+                    #     )
                     
                     print(f"🔍 DEBUG - Search results type: {type(search_results)}")
                     print(f"🔍 DEBUG - Search results keys: {list(search_results.keys()) if isinstance(search_results, dict) else 'Not a dict'}")
