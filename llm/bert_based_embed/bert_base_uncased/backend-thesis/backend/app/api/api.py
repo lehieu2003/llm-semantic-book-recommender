@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.endpoints.books import router as books_router
 from app.api.endpoints.health import router as health_router
 from app.api.endpoints.users import router as users_router
+from app.api.endpoints.oauth import router as oauth_router
 from app.api.endpoints.chats import router as chats_router
 from app.api.endpoints.bookshelves import router as bookshelves_router
 from app.api.endpoints.favorites import router as favorites_router
@@ -21,6 +22,7 @@ api_router.include_router(health_router, tags=["health"])
 api_router.include_router(books_router, prefix="/books", tags=["books"])
 api_router.include_router(advanced_recommendations_router, prefix="/advanced-recommendations", tags=["advanced-recommendations"])
 api_router.include_router(users_router, prefix="/users", tags=["users"])
+api_router.include_router(oauth_router, prefix="/auth", tags=["oauth"])
 api_router.include_router(chats_router, prefix="/chats", tags=["chats"])
 api_router.include_router(bookshelves_router, prefix="/bookshelves", tags=["bookshelves"])
 api_router.include_router(favorites_router, prefix="/favorites", tags=["favorites"])

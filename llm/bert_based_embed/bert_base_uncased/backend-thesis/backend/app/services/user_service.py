@@ -5,8 +5,10 @@ import jwt
 import uuid
 import secrets
 import string
+import httpx
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List
+from urllib.parse import urlencode
 
 from app.core.config import settings
 
@@ -14,6 +16,14 @@ from app.core.config import settings
 JWT_SECRET = os.getenv("JWT_SECRET")
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 JWT_EXPIRATION = int(os.getenv("JWT_EXPIRATION", "1440"))  # Default 24 hours in minutes
+
+# Google OAuth configuration
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
+GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:5173/api/v1/auth/google/callback")
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
 
 class UserService:
     """
@@ -422,6 +432,288 @@ class UserService:
             return payload
         except jwt.PyJWTError:
             return None
+    
+    # =============== GOOGLE OAUTH FUNCTIONS ===============
+    
+    def get_google_auth_url(self, state: Optional[str] = None, redirect_uri: Optional[str] = None) -> str:
+        """
+        Generate Google OAuth authorization URL.
+        
+        Args:
+            state: Optional state parameter for CSRF protection
+            redirect_uri: Optional custom redirect URI (defaults to backend URL)
+            
+        Returns:
+            Authorization URL string
+        """
+        if not GOOGLE_CLIENT_ID:
+            raise ValueError("GOOGLE_CLIENT_ID is not configured")
+        
+        # Use custom redirect_uri if provided, otherwise use default from .env
+        final_redirect_uri = redirect_uri or GOOGLE_REDIRECT_URI
+        
+        params = {
+            "client_id": GOOGLE_CLIENT_ID,
+            "redirect_uri": final_redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "access_type": "offline",
+            "prompt": "consent"
+        }
+        
+        if state:
+            params["state"] = state
+        
+        return f"{GOOGLE_AUTH_URL}?{urlencode(params)}"
+    
+    async def exchange_google_code(self, code: str, redirect_uri: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Exchange Google authorization code for access token.
+        
+        Args:
+            code: Authorization code from Google
+            redirect_uri: Optional custom redirect URI (must match the one used in auth URL)
+            
+        Returns:
+            Dictionary containing access token and token type
+        """
+        if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
+            return {"success": False, "error": "Google OAuth is not configured"}
+        
+        # Use custom redirect_uri if provided, otherwise use default from .env
+        final_redirect_uri = redirect_uri or GOOGLE_REDIRECT_URI
+        
+        token_data = {
+            "code": code,
+            "client_id": GOOGLE_CLIENT_ID,
+            "client_secret": GOOGLE_CLIENT_SECRET,
+            "redirect_uri": final_redirect_uri,
+            "grant_type": "authorization_code"
+        }
+        
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(GOOGLE_TOKEN_URL, data=token_data)
+                
+                if response.status_code != 200:
+                    print(f"❌ Google token exchange failed: {response.text}")
+                    return {"success": False, "error": "Failed to exchange authorization code"}
+                
+                tokens = response.json()
+                return {"success": True, "tokens": tokens}
+        
+        except Exception as e:
+            print(f"❌ Error exchanging Google code: {e}")
+            return {"success": False, "error": str(e)}
+    
+    async def get_google_user_info(self, access_token: str) -> Dict[str, Any]:
+        """
+        Fetch user information from Google.
+        
+        Args:
+            access_token: Google access token
+            
+        Returns:
+            Dictionary containing user information
+        """
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.get(
+                    GOOGLE_USERINFO_URL,
+                    headers={"Authorization": f"Bearer {access_token}"}
+                )
+                
+                if response.status_code != 200:
+                    print(f"❌ Failed to fetch Google user info: {response.text}")
+                    return {"success": False, "error": "Failed to fetch user information"}
+                
+                user_info = response.json()
+                return {"success": True, "user_info": user_info}
+        
+        except Exception as e:
+            print(f"❌ Error fetching Google user info: {e}")
+            return {"success": False, "error": str(e)}
+    
+    async def oauth_login_or_register(self, provider: str, provider_id: str, email: str, 
+                                     full_name: Optional[str] = None, 
+                                     avatar_url: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Login or register a user via OAuth provider.
+        
+        Args:
+            provider: OAuth provider name (e.g., 'google')
+            provider_id: Unique user ID from the OAuth provider
+            email: User's email
+            full_name: User's full name (optional)
+            avatar_url: User's avatar URL (optional)
+            
+        Returns:
+            Dictionary with success status, user info, and JWT token
+        """
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Check if user exists with this provider and provider_id
+                cur.execute(
+                    """
+                    SELECT user_id, username, email, full_name, role, avatar_url, is_active, provider
+                    FROM users
+                    WHERE provider = %s AND provider_id = %s
+                    """,
+                    (provider, provider_id)
+                )
+                
+                existing_user = cur.fetchone()
+                is_new_user = False
+                
+                if existing_user:
+                    # User exists, perform login
+                    if not existing_user[6]:  # Check is_active
+                        return {"success": False, "error": "Account is deactivated"}
+                    
+                    # Update last login
+                    cur.execute(
+                        """
+                        UPDATE users 
+                        SET last_login = CURRENT_TIMESTAMP,
+                            avatar_url = COALESCE(%s, avatar_url)
+                        WHERE user_id = %s
+                        """,
+                        (avatar_url, existing_user[0])
+                    )
+                    conn.commit()
+                    
+                    user_data = {
+                        "user_id": str(existing_user[0]),
+                        "username": existing_user[1],
+                        "email": existing_user[2],
+                        "full_name": existing_user[3],
+                        "role": existing_user[4],
+                        "avatar_url": avatar_url or existing_user[5]
+                    }
+                
+                else:
+                    # Check if email already exists with different provider
+                    cur.execute(
+                        """
+                        SELECT user_id, provider
+                        FROM users
+                        WHERE email = %s
+                        """,
+                        (email,)
+                    )
+                    
+                    email_exists = cur.fetchone()
+                    if email_exists:
+                        return {
+                            "success": False, 
+                            "error": f"Email already registered with {email_exists[1]} provider"
+                        }
+                    
+                    # Generate unique username from email
+                    base_username = email.split('@')[0]
+                    username = base_username
+                    counter = 1
+                    
+                    while True:
+                        cur.execute(
+                            "SELECT user_id FROM users WHERE username = %s",
+                            (username,)
+                        )
+                        if not cur.fetchone():
+                            break
+                        username = f"{base_username}{counter}"
+                        counter += 1
+                    
+                    # Create new user
+                    # For OAuth users, we set a random password hash they can't use
+                    random_password = secrets.token_urlsafe(32)
+                    hashed_pw = bcrypt.hashpw(random_password.encode('utf-8'), bcrypt.gensalt())
+                    
+                    cur.execute(
+                        """
+                        INSERT INTO users 
+                        (username, email, password_hash, full_name, provider, provider_id, avatar_url, last_login)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                        RETURNING user_id, username, email, full_name, role, avatar_url
+                        """,
+                        (username, email, hashed_pw.decode('utf-8'), full_name, provider, provider_id, avatar_url)
+                    )
+                    
+                    new_user = cur.fetchone()
+                    conn.commit()
+                    is_new_user = True
+                    
+                    user_data = {
+                        "user_id": str(new_user[0]),
+                        "username": new_user[1],
+                        "email": new_user[2],
+                        "full_name": new_user[3],
+                        "role": new_user[4],
+                        "avatar_url": new_user[5]
+                    }
+                
+                # Generate JWT token
+                token = self.create_access_token(
+                    data={
+                        "user_id": user_data["user_id"],
+                        "username": user_data["username"],
+                        "role": user_data["role"]
+                    }
+                )
+                
+                return {
+                    "success": True,
+                    "message": "User registered successfully" if is_new_user else "Login successful",
+                    "user": user_data,
+                    "access_token": token,
+                    "token_type": "bearer",
+                    "is_new_user": is_new_user
+                }
+        
+        except Exception as e:
+            print(f"❌ Error in OAuth login/register: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+    
+    async def google_oauth_callback(self, code: str, redirect_uri: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Handle Google OAuth callback.
+        
+        Args:
+            code: Authorization code from Google
+            redirect_uri: Optional custom redirect URI (must match the one used in auth URL)
+            
+        Returns:
+            Dictionary with success status, user info, and JWT token
+        """
+        # Exchange code for tokens with matching redirect_uri
+        token_result = await self.exchange_google_code(code, redirect_uri=redirect_uri)
+        if not token_result["success"]:
+            return token_result
+        
+        access_token = token_result["tokens"]["access_token"]
+        
+        # Get user info from Google
+        user_info_result = await self.get_google_user_info(access_token)
+        if not user_info_result["success"]:
+            return user_info_result
+        
+        user_info = user_info_result["user_info"]
+        
+        # Login or register the user
+        return await self.oauth_login_or_register(
+            provider="google",
+            provider_id=user_info["id"],
+            email=user_info["email"],
+            full_name=user_info.get("name"),
+            avatar_url=user_info.get("picture")
+        )
+    
     # =============== ADMIN FUNCTIONS ===============
 
     async def get_all_users(self, limit: int = 20, offset: int = 0) -> Dict[str, Any]:

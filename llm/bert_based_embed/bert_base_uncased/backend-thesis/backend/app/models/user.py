@@ -31,6 +31,8 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
     avatar_url = Column(String(255), nullable=True)
+    provider = Column(String(50), default='local', nullable=False)
+    provider_id = Column(String(100), nullable=True)
     
     # Relationships for user chat system
     connections = relationship(

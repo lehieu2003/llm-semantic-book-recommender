@@ -333,6 +333,8 @@ def get_user_conversations(db: Session, user_id: UUID) -> List[Dict[str, Any]]:
                 "is_group": conv.is_group,
                 "created_by": str(conv.created_by) if conv.created_by else None,
                 "description": conv.description,
+                # avatar_url will be adjusted below: for direct chats use the other user's avatar,
+                # for group chats return a list of member avatars (or keep conversation avatar if set).
                 "avatar_url": conv.avatar_url,
                 "created_at": conv.created_at.isoformat() if conv.created_at else None,
                 "updated_at": conv.updated_at.isoformat() if conv.updated_at else None,
@@ -349,6 +351,28 @@ def get_user_conversations(db: Session, user_id: UUID) -> List[Dict[str, Any]]:
             } if latest_message else None,
             "unread_count": unread_count
         }
+        # Add avatar information for frontend consumption:
+        try:
+            if conv.is_group:
+                # For groups, return list of member avatar URLs (exclude nulls)
+                member_avatars = [m.user.avatar_url for m in conv.members if getattr(m, 'user', None) and m.user.avatar_url]
+                # If conversation has its own avatar_url use it; also provide member avatars for preview
+                conv_dict["conversation"]["member_avatars"] = member_avatars
+            else:
+                # Direct (1:1) chat - show the other participant's avatar and name if conversation name is empty
+                other_member = next((m for m in conv.members if m.user_id != user_id), None)
+                if other_member and getattr(other_member, 'user', None):
+                    other_user = other_member.user
+                    # If no explicit conversation avatar set, use other user's avatar
+                    if not conv_dict["conversation"].get("avatar_url"):
+                        conv_dict["conversation"]["avatar_url"] = other_user.avatar_url
+                    # If conversation name is empty, expose other user's display name for UI
+                    if not conv_dict["conversation"].get("name"):
+                        conv_dict["conversation"]["name"] = other_user.full_name or other_user.username
+        except Exception:
+            # Avoid failing the whole response if a member/user is missing
+            pass
+
         result.append(conv_dict)
     
     # Sort by latest message (conversations with messages first, then by created_at)
