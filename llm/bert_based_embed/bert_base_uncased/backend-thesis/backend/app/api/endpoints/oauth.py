@@ -17,7 +17,7 @@ oauth_states = {}
 
 @router.get("/google/login")
 async def google_login(
-    redirect_uri: str = Query(None, description="Optional custom redirect URI"),
+    redirect_uri: str = Query(None, description="Custom redirect URI (frontend callback URL)"),
     user_service: UserService = Depends(get_user_service)
 ):
     """
@@ -28,10 +28,16 @@ async def google_login(
     try:
         # Generate state for CSRF protection
         state = secrets.token_urlsafe(32)
-        oauth_states[state] = {"created_at": "now"}  # Add timestamp in production
+        oauth_states[state] = {
+            "created_at": "now",
+            "redirect_uri": redirect_uri
+        }
         
-        # Get Google authorization URL
-        auth_url = user_service.get_google_auth_url(state=state)
+        # Get Google authorization URL with custom redirect_uri
+        auth_url = user_service.get_google_auth_url(
+            state=state,
+            redirect_uri=redirect_uri
+        )
         
         return {
             "auth_url": auth_url,
@@ -53,18 +59,14 @@ async def google_callback(
     
     Exchanges the authorization code for user information and creates/logs in the user.
     """
-    # TODO: Implement proper state verification with Redis in production
-    # For now, skip state verification in development
-    # Verify state (CSRF protection)
-    # if state and state not in oauth_states:
-    #     raise HTTPException(status_code=400, detail="Invalid state parameter")
+    # Get redirect_uri from state storage
+    redirect_uri = None
+    if state and state in oauth_states:
+        redirect_uri = oauth_states[state].get("redirect_uri")
+        oauth_states.pop(state, None)  # Remove used state
     
-    # Remove used state
-    # if state:
-    #     oauth_states.pop(state, None)
-    
-    # Process OAuth callback
-    result = await user_service.google_oauth_callback(code)
+    # Process OAuth callback with matching redirect_uri
+    result = await user_service.google_oauth_callback(code, redirect_uri=redirect_uri)
     
     if not result["success"]:
         raise HTTPException(status_code=400, detail=result.get("error", "OAuth authentication failed"))
@@ -89,8 +91,16 @@ async def google_token_exchange(
     
     This endpoint is useful for mobile apps or single-page applications
     that handle the OAuth flow on the client side.
+    
+    Note: redirect_uri should be included in the request body if using custom redirect.
     """
-    result = await user_service.google_oauth_callback(token_request.code)
+    # Use redirect_uri from request if provided
+    redirect_uri = getattr(token_request, 'redirect_uri', None)
+    
+    result = await user_service.google_oauth_callback(
+        token_request.code,
+        redirect_uri=redirect_uri
+    )
     
     if not result["success"]:
         raise HTTPException(status_code=400, detail=result.get("error", "Token exchange failed"))
@@ -107,16 +117,33 @@ async def google_token_exchange(
 
 @router.get("/google/url")
 async def get_google_auth_url(
+    redirect_uri: str = Query(None, description="Custom redirect URI (frontend callback URL)"),
     user_service: UserService = Depends(get_user_service)
 ):
     """
-    Get Google OAuth authorization URL without initiating the flow.
+    Get Google OAuth authorization URL.
     
-    Useful for client-side applications that want to control the OAuth flow.
+    Params:
+        redirect_uri: Optional. Frontend callback URL where Google will redirect after auth.
+                     Example: http://localhost:5173/auth/google/callback
+                     If not provided, uses backend callback URL from .env
+    
+    Returns:
+        auth_url: URL to redirect user to Google OAuth consent screen
+        state: CSRF protection token (frontend should save and verify later)
     """
     try:
         state = secrets.token_urlsafe(32)
-        auth_url = user_service.get_google_auth_url(state=state)
+        oauth_states[state] = {
+            "created_at": "now",
+            "redirect_uri": redirect_uri  # Save redirect_uri with state
+        }
+        
+        # Pass redirect_uri to service method
+        auth_url = user_service.get_google_auth_url(
+            state=state,
+            redirect_uri=redirect_uri
+        )
         
         return {
             "auth_url": auth_url,

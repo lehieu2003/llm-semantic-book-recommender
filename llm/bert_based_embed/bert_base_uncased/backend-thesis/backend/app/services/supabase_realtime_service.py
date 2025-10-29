@@ -109,7 +109,7 @@ class SupabaseRealtimeService:
             logger.error(f"Error handling new message: {e}")
     
     async def send_message(self, conversation_id: UUID, user_id: UUID, content: str, 
-                          book_id: Optional[UUID] = None, book_comment: Optional[str] = None):
+                          book_id: Optional[str] = None, book_comment: Optional[str] = None):
         """Send a new message to a conversation via Supabase"""
         if not self.supabase:
             logger.error("Supabase client not initialized")
@@ -138,7 +138,7 @@ class SupabaseRealtimeService:
             if book_id:
                 book_share_data = {
                     "message_id": message_id,
-                    "book_id": str(book_id),
+                    "book_id": book_id,
                     "comment": book_comment,
                     "created_at": datetime.now().isoformat()
                 }

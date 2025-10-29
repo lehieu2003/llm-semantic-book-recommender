@@ -87,7 +87,7 @@ class ChatMessageBase(BaseModel):
 
 
 class ChatMessageCreate(ChatMessageBase):
-    book_id: Optional[UUID] = None  # Optional book sharing
+    book_id: Optional[str] = None  # Optional book sharing
     book_comment: Optional[str] = None  # Comment on shared book
 
 

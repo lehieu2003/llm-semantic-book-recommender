@@ -20,7 +20,7 @@ JWT_EXPIRATION = int(os.getenv("JWT_EXPIRATION", "1440"))  # Default 24 hours in
 # Google OAuth configuration
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
-GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/api/v1/auth/google/callback")
+GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:5173/api/v1/auth/google/callback")
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
@@ -435,12 +435,13 @@ class UserService:
     
     # =============== GOOGLE OAUTH FUNCTIONS ===============
     
-    def get_google_auth_url(self, state: Optional[str] = None) -> str:
+    def get_google_auth_url(self, state: Optional[str] = None, redirect_uri: Optional[str] = None) -> str:
         """
         Generate Google OAuth authorization URL.
         
         Args:
             state: Optional state parameter for CSRF protection
+            redirect_uri: Optional custom redirect URI (defaults to backend URL)
             
         Returns:
             Authorization URL string
@@ -448,9 +449,12 @@ class UserService:
         if not GOOGLE_CLIENT_ID:
             raise ValueError("GOOGLE_CLIENT_ID is not configured")
         
+        # Use custom redirect_uri if provided, otherwise use default from .env
+        final_redirect_uri = redirect_uri or GOOGLE_REDIRECT_URI
+        
         params = {
             "client_id": GOOGLE_CLIENT_ID,
-            "redirect_uri": GOOGLE_REDIRECT_URI,
+            "redirect_uri": final_redirect_uri,
             "response_type": "code",
             "scope": "openid email profile",
             "access_type": "offline",
@@ -462,12 +466,13 @@ class UserService:
         
         return f"{GOOGLE_AUTH_URL}?{urlencode(params)}"
     
-    async def exchange_google_code(self, code: str) -> Dict[str, Any]:
+    async def exchange_google_code(self, code: str, redirect_uri: Optional[str] = None) -> Dict[str, Any]:
         """
         Exchange Google authorization code for access token.
         
         Args:
             code: Authorization code from Google
+            redirect_uri: Optional custom redirect URI (must match the one used in auth URL)
             
         Returns:
             Dictionary containing access token and token type
@@ -475,11 +480,14 @@ class UserService:
         if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
             return {"success": False, "error": "Google OAuth is not configured"}
         
+        # Use custom redirect_uri if provided, otherwise use default from .env
+        final_redirect_uri = redirect_uri or GOOGLE_REDIRECT_URI
+        
         token_data = {
             "code": code,
             "client_id": GOOGLE_CLIENT_ID,
             "client_secret": GOOGLE_CLIENT_SECRET,
-            "redirect_uri": GOOGLE_REDIRECT_URI,
+            "redirect_uri": final_redirect_uri,
             "grant_type": "authorization_code"
         }
         
@@ -672,18 +680,19 @@ class UserService:
         finally:
             conn.close()
     
-    async def google_oauth_callback(self, code: str) -> Dict[str, Any]:
+    async def google_oauth_callback(self, code: str, redirect_uri: Optional[str] = None) -> Dict[str, Any]:
         """
         Handle Google OAuth callback.
         
         Args:
             code: Authorization code from Google
+            redirect_uri: Optional custom redirect URI (must match the one used in auth URL)
             
         Returns:
             Dictionary with success status, user info, and JWT token
         """
-        # Exchange code for tokens
-        token_result = await self.exchange_google_code(code)
+        # Exchange code for tokens with matching redirect_uri
+        token_result = await self.exchange_google_code(code, redirect_uri=redirect_uri)
         if not token_result["success"]:
             return token_result
         

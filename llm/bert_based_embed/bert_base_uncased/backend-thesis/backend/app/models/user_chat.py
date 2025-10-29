@@ -101,6 +101,29 @@ class BookShare(Base):
     # Relationships
     message = relationship("ChatMessage", back_populates="shared_book")
     shared_by_user = relationship("User", back_populates="book_shares")
-    # book = relationship("Book", back_populates="shares")  # Comment out until Book model is created
+    book = relationship("Book", back_populates="shares")
+
+
+class Book(Base):
+    """Books table - existing table in database"""
+    __tablename__ = "books"
+    
+    isbn13 = Column(String(13), primary_key=True)
+    isbn10 = Column(String(10), nullable=True)
+    title = Column(Text, nullable=True)
+    title_and_subtitle = Column(Text, nullable=True)
+    authors = Column(Text, nullable=True)
+    categories = Column(Text, nullable=True)
+    simple_categories = Column(String, nullable=True)
+    thumbnail = Column(Text, nullable=True)
+    description = Column(Text, nullable=True)
+    tagged_description = Column(Text, nullable=True)
+    published_year = Column(String, nullable=True)
+    average_rating = Column(String, nullable=True)
+    num_pages = Column(String, nullable=True)
+    ratings_count = Column(String, nullable=True)
+    
+    # Relationships
+    shares = relationship("BookShare", back_populates="book")
 
 
