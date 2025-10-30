@@ -103,6 +103,13 @@ async def get_user_details(
     Get details of a specific user by ID.
     
     Returns public profile information.
+    
+    Args:
+        user_id: Valid UUID of the user to retrieve
+    
+    Raises:
+        422: If user_id is not a valid UUID
+        404: If user not found
     """
     try:
         user = user_chat_service.get_user_by_id(db, user_id)
@@ -111,6 +118,8 @@ async def get_user_details(
         return user
     except HTTPException as e:
         raise e
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=f"Invalid user_id format: {str(e)}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get user details: {str(e)}")
 
@@ -160,7 +169,7 @@ async def update_connection(
         raise HTTPException(status_code=500, detail=f"Failed to update connection: {str(e)}")
 
 
-@router.get("/connections", response_model=List[schemas.UserConnection])
+@router.get("/connections", response_model=List[Dict[str, Any]])
 async def get_connections(
     status: Optional[str] = Query(None, description="Filter connections by status: pending, accepted, rejected, blocked"),
     db: Session = Depends(get_db),
@@ -169,7 +178,8 @@ async def get_connections(
     """
     Get all connections for the current user.
     
-    Optionally filter by status: pending, accepted, rejected, blocked
+    Optionally filter by status: pending, accepted, rejected, blocked.
+    Returns connection details with user information (name, email, avatar) for both users.
     """
     try:
         return user_chat_service.get_user_connections(db, current_user["user_id"], status)
@@ -446,7 +456,7 @@ async def create_message(
         )
 
 
-@router.get("/conversations/{conversation_id}/messages", response_model=List[schemas.ChatMessage])
+@router.get("/conversations/{conversation_id}/messages", response_model=List[Dict[str, Any]])
 async def get_conversation_messages(
     conversation_id: UUID,
     limit: int = Query(50, ge=1, le=100, description="Number of messages to retrieve"),
@@ -458,9 +468,10 @@ async def get_conversation_messages(
     Get messages in a conversation with pagination.
     
     Returns most recent messages first. Use before_id for pagination.
+    Includes is_from_current_user field to help frontend distinguish message ownership.
     """
     try:
-        return user_chat_service.get_conversation_messages(db, conversation_id, limit, before_id)
+        return user_chat_service.get_conversation_messages(db, conversation_id, current_user["user_id"], limit, before_id)
     except Exception as e:
         raise HTTPException(
             status_code=500, 
