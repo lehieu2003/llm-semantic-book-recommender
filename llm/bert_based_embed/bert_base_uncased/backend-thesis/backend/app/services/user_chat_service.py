@@ -174,8 +174,8 @@ def update_connection_status(db: Session, connection_id: UUID, status: str) -> U
     return connection
 
 
-def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = None) -> List[UserConnection]:
-    """Get all connections for a user"""
+def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Get all connections for a user with user details"""
     query = db.query(UserConnection).filter(
         or_(
             UserConnection.user_id == user_id,
@@ -186,7 +186,46 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
     if status:
         query = query.filter(UserConnection.status == status)
     
-    return query.all()
+    connections = query.options(
+        joinedload(UserConnection.user),
+        joinedload(UserConnection.connected_user)
+    ).all()
+    
+    # Enrich connections with user details
+    result = []
+    for conn in connections:
+        # Get the user who initiated the connection
+        initiator = conn.user
+        # Get the user who was connected to
+        target = conn.connected_user
+        
+        conn_dict = {
+            "id": str(conn.id),
+            "user_id": str(conn.user_id),
+            "connected_user_id": str(conn.connected_user_id),
+            "status": conn.status,
+            "created_at": conn.created_at.isoformat() if conn.created_at else None,
+            "updated_at": conn.updated_at.isoformat() if conn.updated_at else None,
+            # Add initiator details
+            "user": {
+                "id": str(initiator.id),
+                "username": initiator.username,
+                "email": initiator.email,
+                "full_name": initiator.full_name,
+                "avatar_url": initiator.avatar_url
+            } if initiator else None,
+            # Add target user details
+            "connected_user": {
+                "id": str(target.id),
+                "username": target.username,
+                "email": target.email,
+                "full_name": target.full_name,
+                "avatar_url": target.avatar_url
+            } if target else None
+        }
+        result.append(conn_dict)
+    
+    return result
 
 
 def get_connection_between_users(db: Session, user_id: UUID, other_user_id: UUID) -> Optional[UserConnection]:
@@ -517,11 +556,12 @@ def create_message(db: Session, user_id: UUID, conversation_id: UUID, message_da
 
 def get_conversation_messages(
     db: Session, 
-    conversation_id: UUID, 
+    conversation_id: UUID,
+    current_user_id: UUID,
     limit: int = 50, 
     before_id: Optional[UUID] = None
-) -> List[ChatMessage]:
-    """Get messages in a conversation with pagination"""
+) -> List[Dict[str, Any]]:
+    """Get messages in a conversation with pagination and current user context"""
     query = db.query(ChatMessage).filter(
         ChatMessage.conversation_id == conversation_id,
         ChatMessage.is_deleted == False
@@ -535,7 +575,46 @@ def get_conversation_messages(
         if before_msg:
             query = query.filter(ChatMessage.created_at < before_msg.created_at)
     
-    return query.order_by(desc(ChatMessage.created_at)).limit(limit).all()
+    messages = query.order_by(desc(ChatMessage.created_at)).limit(limit).all()
+    
+    # Convert to dict with is_from_current_user field
+    result = []
+    for message in messages:
+        message_dict = {
+            "id": str(message.id),
+            "conversation_id": str(message.conversation_id),
+            "sender_id": str(message.sender_id),
+            "content": message.content,
+            "is_edited": message.is_edited,
+            "is_deleted": message.is_deleted,
+            "created_at": message.created_at.isoformat() if message.created_at else None,
+            "updated_at": message.updated_at.isoformat() if message.updated_at else None,
+            "is_from_current_user": message.sender_id == current_user_id,  # Key field for frontend
+            "sender": {
+                "id": str(message.sender.id),
+                "username": message.sender.username,
+                "email": message.sender.email,
+                "full_name": message.sender.full_name,
+                "avatar_url": message.sender.avatar_url,
+                "role": message.sender.role.value if message.sender.role else None,
+                "is_active": message.sender.is_active
+            } if message.sender else None,
+            "shared_book": {
+                "id": str(message.shared_book.id),
+                "book_id": message.shared_book.book_id,
+                "comment": message.shared_book.comment,
+                "book": {
+                    "isbn13": message.shared_book.book.isbn13,
+                    "title": message.shared_book.book.title,
+                    "authors": message.shared_book.book.authors,
+                    "thumbnail": message.shared_book.book.thumbnail,
+                    "average_rating": message.shared_book.book.average_rating
+                } if message.shared_book.book else None
+            } if message.shared_book else None
+        }
+        result.append(message_dict)
+    
+    return result
 
 
 def update_message(
