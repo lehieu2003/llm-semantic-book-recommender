@@ -15,35 +15,36 @@ from app.models.user_chat import ConversationRole
 router = APIRouter()
 
 # WebSocket connection manager
-class ConnectionManager:
-    def __init__(self):
-        self.active_connections: Dict[UUID, Dict[UUID, WebSocket]] = {}
+# class ConnectionManager:
+#     def __init__(self):
+#         self.active_connections: Dict[UUID, Dict[UUID, WebSocket]] = {}
     
-    async def connect(self, websocket: WebSocket, user_id: UUID, conversation_id: UUID):
-        await websocket.accept()
-        if conversation_id not in self.active_connections:
-            self.active_connections[conversation_id] = {}
-        self.active_connections[conversation_id][user_id] = websocket
+#     async def connect(self, websocket: WebSocket, user_id: UUID, conversation_id: UUID):
+#         await websocket.accept()
+#         if conversation_id not in self.active_connections:
+#             self.active_connections[conversation_id] = {}
+#         self.active_connections[conversation_id][user_id] = websocket
     
-    def disconnect(self, user_id: UUID, conversation_id: UUID):
-        if conversation_id in self.active_connections and user_id in self.active_connections[conversation_id]:
-            del self.active_connections[conversation_id][user_id]
-            if not self.active_connections[conversation_id]:
-                del self.active_connections[conversation_id]
+#     def disconnect(self, user_id: UUID, conversation_id: UUID):
+#         if conversation_id in self.active_connections and user_id in self.active_connections[conversation_id]:
+#             del self.active_connections[conversation_id][user_id]
+#             if not self.active_connections[conversation_id]:
+#                 del self.active_connections[conversation_id]
     
-    async def send_personal_message(self, message: Dict[str, Any], user_id: UUID, conversation_id: UUID):
-        if conversation_id in self.active_connections and user_id in self.active_connections[conversation_id]:
-            await self.active_connections[conversation_id][user_id].send_json(message)
+#     async def send_personal_message(self, message: Dict[str, Any], user_id: UUID, conversation_id: UUID):
+#         if conversation_id in self.active_connections and user_id in self.active_connections[conversation_id]:
+#             await self.active_connections[conversation_id][user_id].send_json(message)
     
-    async def broadcast_to_conversation(self, message: Dict[str, Any], conversation_id: UUID, exclude_user_id: Optional[UUID] = None):
-        if conversation_id in self.active_connections:
-            for user_id, connection in self.active_connections[conversation_id].items():
-                if exclude_user_id is None or user_id != exclude_user_id:
-                    await connection.send_json(message)
+#     async def broadcast_to_conversation(self, message: Dict[str, Any], conversation_id: UUID, exclude_user_id: Optional[UUID] = None):
+#         if conversation_id in self.active_connections:
+#             for user_id, connection in self.active_connections[conversation_id].items():
+#                 if exclude_user_id is None or user_id != exclude_user_id:
+#                     await connection.send_json(message)
 
 
-manager = ConnectionManager()
+# manager = ConnectionManager()
 
+router = APIRouter()
 
 # User Discovery Endpoints
 @router.get("/users/search", response_model=List[Dict[str, Any]])
@@ -535,104 +536,104 @@ async def delete_message(
         )
 
 # WebSocket endpoint for real-time chat
-@router.websocket("/ws/{conversation_id}")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    conversation_id: UUID,
-    token: str = Query(..., description="User authentication token"),
-    db: Session = Depends(get_db)
-):
-    """
-    WebSocket endpoint for real-time chat.
+# @router.websocket("/ws/{conversation_id}")
+# async def websocket_endpoint(
+#     websocket: WebSocket,
+#     conversation_id: UUID,
+#     token: str = Query(..., description="User authentication token"),
+#     db: Session = Depends(get_db)
+# ):
+#     """
+#     WebSocket endpoint for real-time chat.
     
-    Provides real-time messaging capabilities for conversation participants.
-    Requires a valid authentication token.
-    """
-    try:
-        # Validate token
-        payload = validate_token(token)
-        if not payload:
-            await websocket.close(code=4000)  # Invalid token
-            return
+#     Provides real-time messaging capabilities for conversation participants.
+#     Requires a valid authentication token.
+#     """
+#     try:
+#         # Validate token
+#         payload = validate_token(token)
+#         if not payload:
+#             await websocket.close(code=4000)  # Invalid token
+#             return
         
-        user_id = payload.get("user_id")
-        if not user_id:
-            await websocket.close(code=4001)  # User ID missing from token
-            return
+#         user_id = payload.get("user_id")
+#         if not user_id:
+#             await websocket.close(code=4001)  # User ID missing from token
+#             return
         
-        # Connect to WebSocket
-        await manager.connect(websocket, user_id, conversation_id)
+#         # Connect to WebSocket
+#         await manager.connect(websocket, user_id, conversation_id)
         
-        # Subscribe to Supabase Realtime for this conversation
-        async def realtime_callback(message_data):
-            """Forward realtime messages to WebSocket"""
-            try:
-                await websocket.send_json({
-                    "type": "new_message",
-                    "data": message_data
-                })
-            except Exception as e:
-                print(f"Failed to send realtime message to WebSocket: {e}")
+#         # Subscribe to Supabase Realtime for this conversation
+#         async def realtime_callback(message_data):
+#             """Forward realtime messages to WebSocket"""
+#             try:
+#                 await websocket.send_json({
+#                     "type": "new_message",
+#                     "data": message_data
+#                 })
+#             except Exception as e:
+#                 print(f"Failed to send realtime message to WebSocket: {e}")
         
-        await supabase_realtime.subscribe_to_conversation(conversation_id, realtime_callback)
+#         await supabase_realtime.subscribe_to_conversation(conversation_id, realtime_callback)
         
-        try:
-            # Wait for messages from client
-            while True:
-                data = await websocket.receive_text()
-                # Echo back or process as needed
-                await websocket.send_json({
-                    "type": "echo",
-                    "message": f"Received: {data}"
-                })
-        except WebSocketDisconnect:
-            # Cleanup: unsubscribe from realtime and disconnect WebSocket
-            await supabase_realtime.unsubscribe_from_conversation(conversation_id, realtime_callback)
-            manager.disconnect(user_id, conversation_id)
-    except Exception as e:
-        # Handle any errors
-        try:
-            await websocket.close(code=4003, reason=str(e)[:123])  # Limited reason length
-        except:
-            pass
+#         try:
+#             # Wait for messages from client
+#             while True:
+#                 data = await websocket.receive_text()
+#                 # Echo back or process as needed
+#                 await websocket.send_json({
+#                     "type": "echo",
+#                     "message": f"Received: {data}"
+#                 })
+#         except WebSocketDisconnect:
+#             # Cleanup: unsubscribe from realtime and disconnect WebSocket
+#             await supabase_realtime.unsubscribe_from_conversation(conversation_id, realtime_callback)
+#             manager.disconnect(user_id, conversation_id)
+#     except Exception as e:
+#         # Handle any errors
+#         try:
+#             await websocket.close(code=4003, reason=str(e)[:123])  # Limited reason length
+#         except:
+#             pass
     
-    try:
-        while True:
-            data = await websocket.receive_json()
+#     try:
+#         while True:
+#             data = await websocket.receive_json()
             
-            # Process message
-            message_data = schemas.ChatMessageCreate(
-                content=data.get("content", ""),
-                book_id=data.get("book_id"),
-                book_comment=data.get("book_comment")
-            )
+#             # Process message
+#             message_data = schemas.ChatMessageCreate(
+#                 content=data.get("content", ""),
+#                 book_id=data.get("book_id"),
+#                 book_comment=data.get("book_comment")
+#             )
             
-            # Save message to database
-            message, book_share = user_chat_service.create_message(db, user_id, conversation_id, message_data)
+#             # Save message to database
+#             message, book_share = user_chat_service.create_message(db, user_id, conversation_id, message_data)
             
-            if message:
-                # Format message data
-                message_data = {
-                    "id": str(message.id),
-                    "sender_id": str(message.sender_id),
-                    "content": message.content,
-                    "created_at": message.created_at.isoformat(),
-                    "is_edited": message.is_edited,
-                    "shared_book": book_share.book if book_share else None
-                }
+#             if message:
+#                 # Format message data
+#                 message_data = {
+#                     "id": str(message.id),
+#                     "sender_id": str(message.sender_id),
+#                     "content": message.content,
+#                     "created_at": message.created_at.isoformat(),
+#                     "is_edited": message.is_edited,
+#                     "shared_book": book_share.book if book_share else None
+#                 }
                 
-                # Broadcast message to all users in conversation
-                await manager.broadcast_to_conversation(
-                    {"type": "message", "data": message_data}, 
-                    conversation_id
-                )
-    except WebSocketDisconnect:
-        # Handle disconnection
-        manager.disconnect(user_id, conversation_id)
-    except Exception as e:
-        # Handle other exceptions
-        print(f"WebSocket error: {e}")
-        manager.disconnect(user_id, conversation_id)
+#                 # Broadcast message to all users in conversation
+#                 await manager.broadcast_to_conversation(
+#                     {"type": "message", "data": message_data}, 
+#                     conversation_id
+#                 )
+#     except WebSocketDisconnect:
+#         # Handle disconnection
+#         manager.disconnect(user_id, conversation_id)
+#     except Exception as e:
+#         # Handle other exceptions
+#         print(f"WebSocket error: {e}")
+#         manager.disconnect(user_id, conversation_id)
 
 
 @router.post("/conversations/{conversation_id}/messages/realtime")

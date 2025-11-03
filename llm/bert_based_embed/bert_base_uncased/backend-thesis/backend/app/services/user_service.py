@@ -18,12 +18,60 @@ JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 JWT_EXPIRATION = int(os.getenv("JWT_EXPIRATION", "1440"))  # Default 24 hours in minutes
 
 # Google OAuth configuration
-GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
+GOOGLE_WEB_CLIENT_ID = os.getenv("GOOGLE_WEB_CLIENT_ID")
+GOOGLE_ANDROID_CLIENT_ID = os.getenv("GOOGLE_ANDROID_CLIENT_ID")
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")  # Backward compatibility
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
-GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:5173/api/v1/auth/google/callback")
+BASE_NGROK_URL = os.getenv("BASE_NGROK_URL")
+GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI")
+GOOGLE_REDIRECT_URI_ANDROID = os.getenv("GOOGLE_REDIRECT_URI_ANDROID")
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
+
+
+def detect_client_type(redirect_uri: Optional[str] = None) -> tuple[str, str, str]:
+    """
+    Detect client type based on redirect URI and return appropriate client_id and default redirect_uri.
+    
+    Args:
+        redirect_uri: The redirect URI to analyze
+        
+    Returns:
+        Tuple of (client_type, client_id, default_redirect_uri) where client_type is 'android' or 'web'
+    """
+    if redirect_uri and (
+        # redirect_uri.startswith("smartbookapp://") or 
+        # redirect_uri.startswith("com.bookapp://") or 
+        # redirect_uri.startswith("android:") or
+        # "android" in redirect_uri.lower() or
+        redirect_uri == GOOGLE_REDIRECT_URI_ANDROID
+    ):
+        # Mobile/Android client
+        client_id = GOOGLE_WEB_CLIENT_ID
+        if not client_id:
+            raise ValueError("GOOGLE_ANDROID_CLIENT_ID is not configured for mobile authentication")
+        default_redirect = GOOGLE_REDIRECT_URI_ANDROID
+        return "android", client_id, default_redirect
+    else:
+        # Web client
+        client_id = GOOGLE_WEB_CLIENT_ID
+        if not client_id:
+            # Fallback to legacy GOOGLE_CLIENT_ID for backward compatibility
+            client_id = GOOGLE_CLIENT_ID
+            if not client_id:
+                raise ValueError("GOOGLE_WEB_CLIENT_ID or GOOGLE_CLIENT_ID is not configured")
+        
+        # Use ngrok URL if available, otherwise fallback to local
+        if BASE_NGROK_URL:
+            default_redirect = f"{BASE_NGROK_URL}/api/v1/auth/google/callback"
+        else:
+            default_redirect = GOOGLE_REDIRECT_URI
+            return "web", client_id, default_redirect
+
+    client_id = GOOGLE_WEB_CLIENT_ID
+    return "web", client_id, default_redirect
+
 
 class UserService:
     """
@@ -188,6 +236,109 @@ class UserService:
         finally:
             conn.close()
     
+    async def forgot_password(self, email: str):
+        """Handle forgot password by generating a reset token."""
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Check if user exists with this email
+                cur.execute(
+                    "SELECT user_id, username FROM users WHERE email = %s",
+                    (email,)
+                )
+                
+                user = cur.fetchone()
+                
+                if not user:
+                    return {"success": False, "error": "Email not found"}
+                
+                user_id = user[0]
+                
+                # Generate a secure reset token
+                reset_token = secrets.token_urlsafe(48)
+                token_expiry = datetime.utcnow() + timedelta(hours=1)  # Token valid for 1 hour
+                
+                # Store the reset token and expiry in the database
+                cur.execute(
+                    """
+                    INSERT INTO password_resets (user_id, reset_token, expires_at)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (user_id, reset_token, token_expiry)
+                )
+                
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "message": "Password reset token generated",
+                    "reset_token": reset_token
+                }
+        
+        except Exception as e:
+            print(f"❌ Error in forgot password: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+    
+    async def reset_password(self, reset_token: str, new_password: str):
+        """Reset password using reset token."""
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Check if reset token is valid and not expired
+                cur.execute(
+                    """
+                    SELECT pr.user_id, pr.expires_at, u.username 
+                    FROM password_resets pr
+                    JOIN users u ON pr.user_id = u.user_id
+                    WHERE pr.reset_token = %s AND pr.expires_at > %s
+                    """,
+                    (reset_token, datetime.utcnow())
+                )
+                
+                reset_record = cur.fetchone()
+                
+                if not reset_record:
+                    return {"success": False, "error": "Invalid or expired reset token"}
+                
+                user_id = reset_record[0]
+                username = reset_record[2]
+                
+                # Hash the new password
+                hashed_password = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt())
+                
+                # Update user's password
+                cur.execute(
+                    "UPDATE users SET password_hash = %s WHERE user_id = %s",
+                    (hashed_password.decode('utf-8'), user_id)
+                )
+                
+                # Delete the used reset token
+                cur.execute(
+                    "DELETE FROM password_resets WHERE reset_token = %s",
+                    (reset_token,)
+                )
+                
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "message": "Password reset successfully"
+                }
+        
+        except Exception as e:
+            print(f"❌ Error in reset password: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+            
     async def get_user_by_id(self, user_id: str):
         """Get user by ID."""
         conn = self.get_db_conn()
@@ -441,19 +592,22 @@ class UserService:
         
         Args:
             state: Optional state parameter for CSRF protection
-            redirect_uri: Optional custom redirect URI (defaults to backend URL)
+            redirect_uri: Optional custom redirect URI (defaults to auto-detected URL)
             
         Returns:
             Authorization URL string
         """
-        if not GOOGLE_CLIENT_ID:
-            raise ValueError("GOOGLE_CLIENT_ID is not configured")
+        # Detect client type and get appropriate client_id and default redirect_uri
+        client_type, client_id, default_redirect = detect_client_type(redirect_uri)
+        print(f"🔐 Generating Google auth URL using {client_type} client: {client_id[:20]}...")
         
-        # Use custom redirect_uri if provided, otherwise use default from .env
-        final_redirect_uri = redirect_uri or GOOGLE_REDIRECT_URI
+        # Use custom redirect_uri if provided, otherwise use auto-detected default
+        final_redirect_uri = redirect_uri or default_redirect 
+        
+        print(f"🔗 Redirect URI: {final_redirect_uri}, {redirect_uri}, {default_redirect}"     )
         
         params = {
-            "client_id": GOOGLE_CLIENT_ID,
+            "client_id": client_id,
             "redirect_uri": final_redirect_uri,
             "response_type": "code",
             "scope": "openid email profile",
@@ -464,6 +618,8 @@ class UserService:
         if state:
             params["state"] = state
         
+        print(f"🔐 Using {client_type} client for OAuth: {client_id[:20]}...")
+        print(f"🔗 Redirect URI: {final_redirect_uri}")
         return f"{GOOGLE_AUTH_URL}?{urlencode(params)}"
     
     async def exchange_google_code(self, code: str, redirect_uri: Optional[str] = None) -> Dict[str, Any]:
@@ -477,19 +633,28 @@ class UserService:
         Returns:
             Dictionary containing access token and token type
         """
-        if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
-            return {"success": False, "error": "Google OAuth is not configured"}
-        
-        # Use custom redirect_uri if provided, otherwise use default from .env
-        final_redirect_uri = redirect_uri or GOOGLE_REDIRECT_URI
-        
-        token_data = {
-            "code": code,
-            "client_id": GOOGLE_CLIENT_ID,
-            "client_secret": GOOGLE_CLIENT_SECRET,
-            "redirect_uri": final_redirect_uri,
-            "grant_type": "authorization_code"
-        }
+        try:
+            # Detect client type and get appropriate client_id and default redirect_uri
+            client_type, client_id, default_redirect = detect_client_type(redirect_uri)
+            
+            if not GOOGLE_CLIENT_SECRET:
+                return {"success": False, "error": "GOOGLE_CLIENT_SECRET is not configured"}
+            
+            # Use custom redirect_uri if provided, otherwise use auto-detected default
+            final_redirect_uri = redirect_uri or default_redirect
+            
+            token_data = {
+                "code": code,
+                "client_id": client_id,
+                "client_secret": GOOGLE_CLIENT_SECRET,
+                "redirect_uri": final_redirect_uri,
+                "grant_type": "authorization_code"
+            }
+            
+            print(f"🔐 Exchanging code using {client_type} client: {client_id[:20]}...")
+            print(f"🔗 Using redirect URI: {final_redirect_uri}")
+        except ValueError as e:
+            return {"success": False, "error": str(e)}
         
         try:
             async with httpx.AsyncClient() as client:

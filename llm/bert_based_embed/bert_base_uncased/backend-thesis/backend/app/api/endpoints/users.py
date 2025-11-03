@@ -48,6 +48,44 @@ async def login_user(
     
     return result
 
+@router.post("/forgot-password", response_model=Dict)
+async def forgot_password(
+    email: str = Form(...),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Handle forgot password request.
+    """
+    result = await user_service.forgot_password(email=email)
+    if not result["success"]:
+        if "not found" in result.get("error", ""):
+            raise HTTPException(status_code=404, detail=result["error"])
+        raise HTTPException(status_code=500, detail=result["error"])
+    return result
+
+class ResetPasswordRequest(BaseModel):
+    """Schema for reset password request."""
+    reset_token: str
+    new_password: str
+
+@router.post("/reset-password", response_model=Dict)
+async def reset_password(
+    reset_data: ResetPasswordRequest = Body(...),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Reset password using reset token.
+    """
+    result = await user_service.reset_password(
+        reset_token=reset_data.reset_token,
+        new_password=reset_data.new_password
+    )
+    if not result["success"]:
+        if "invalid" in result.get("error", "") or "expired" in result.get("error", ""):
+            raise HTTPException(status_code=400, detail=result["error"])
+        raise HTTPException(status_code=500, detail=result["error"])
+    return result
+
 @router.get("/me", response_model=Dict)
 async def get_my_profile(
     current_user: dict = Depends(get_current_user),
