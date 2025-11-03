@@ -236,6 +236,109 @@ class UserService:
         finally:
             conn.close()
     
+    async def forgot_password(self, email: str):
+        """Handle forgot password by generating a reset token."""
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Check if user exists with this email
+                cur.execute(
+                    "SELECT user_id, username FROM users WHERE email = %s",
+                    (email,)
+                )
+                
+                user = cur.fetchone()
+                
+                if not user:
+                    return {"success": False, "error": "Email not found"}
+                
+                user_id = user[0]
+                
+                # Generate a secure reset token
+                reset_token = secrets.token_urlsafe(48)
+                token_expiry = datetime.utcnow() + timedelta(hours=1)  # Token valid for 1 hour
+                
+                # Store the reset token and expiry in the database
+                cur.execute(
+                    """
+                    INSERT INTO password_resets (user_id, reset_token, expires_at)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (user_id, reset_token, token_expiry)
+                )
+                
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "message": "Password reset token generated",
+                    "reset_token": reset_token
+                }
+        
+        except Exception as e:
+            print(f"❌ Error in forgot password: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+    
+    async def reset_password(self, reset_token: str, new_password: str):
+        """Reset password using reset token."""
+        conn = self.get_db_conn()
+        if not conn:
+            return {"success": False, "error": "Database connection failed"}
+        
+        try:
+            with conn.cursor() as cur:
+                # Check if reset token is valid and not expired
+                cur.execute(
+                    """
+                    SELECT pr.user_id, pr.expires_at, u.username 
+                    FROM password_resets pr
+                    JOIN users u ON pr.user_id = u.user_id
+                    WHERE pr.reset_token = %s AND pr.expires_at > %s
+                    """,
+                    (reset_token, datetime.utcnow())
+                )
+                
+                reset_record = cur.fetchone()
+                
+                if not reset_record:
+                    return {"success": False, "error": "Invalid or expired reset token"}
+                
+                user_id = reset_record[0]
+                username = reset_record[2]
+                
+                # Hash the new password
+                hashed_password = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt())
+                
+                # Update user's password
+                cur.execute(
+                    "UPDATE users SET password_hash = %s WHERE user_id = %s",
+                    (hashed_password.decode('utf-8'), user_id)
+                )
+                
+                # Delete the used reset token
+                cur.execute(
+                    "DELETE FROM password_resets WHERE reset_token = %s",
+                    (reset_token,)
+                )
+                
+                conn.commit()
+                
+                return {
+                    "success": True,
+                    "message": "Password reset successfully"
+                }
+        
+        except Exception as e:
+            print(f"❌ Error in reset password: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            conn.close()
+            
     async def get_user_by_id(self, user_id: str):
         """Get user by ID."""
         conn = self.get_db_conn()

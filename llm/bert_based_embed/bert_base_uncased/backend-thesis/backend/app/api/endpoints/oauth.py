@@ -65,18 +65,6 @@ async def get_google_auth_url(
     redirect_uri: str = Query(None, description="Custom redirect URI (frontend callback URL)"),
     user_service: UserService = Depends(get_user_service)
 ):
-    """
-    Get Google OAuth authorization URL.
-    
-    Params:
-        redirect_uri: Optional. Frontend callback URL where Google will redirect after auth.
-                     Example: http://localhost:5173/auth/google/callback
-                     If not provided, uses backend callback URL from .env
-    
-    Returns:
-        auth_url: URL to redirect user to Google OAuth consent screen
-        state: CSRF protection token (frontend should save and verify later)
-    """
     try:
         state = secrets.token_urlsafe(32)
         oauth_states[state] = {
