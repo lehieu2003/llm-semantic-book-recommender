@@ -151,6 +151,104 @@ class SupabaseRealtimeService:
             logger.error(f"Error sending message: {e}")
             return None
 
+    async def broadcast_message_event(self, conversation_id: UUID, message_data: Dict[str, Any]):
+        """
+        Broadcast a message event via Supabase Realtime without inserting to database.
+        This is used when message is already saved to local database.
+        """
+        if not self.supabase:
+            logger.error("Supabase client not initialized")
+            return False
+        
+        try:
+            channel_name = f"conversation:{str(conversation_id)}"
+            
+            # Create the realtime channel if it doesn't exist
+            channel = self.supabase.channel(channel_name)
+            
+            # Broadcast the message event
+            channel.send({
+                'type': 'broadcast',
+                'event': 'new_message',
+                'payload': message_data
+            })
+            
+            logger.info(f"Broadcasted message event to channel: {channel_name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Error broadcasting message event: {e}")
+            return False
+
+    async def broadcast_message_update_event(self, conversation_id: UUID, update_data: Dict[str, Any]):
+        """Broadcast message update event via Supabase Realtime"""
+        if not self.supabase:
+            logger.error("Supabase client not initialized")
+            return False
+        
+        try:
+            channel_name = f"conversation:{str(conversation_id)}"
+            channel = self.supabase.channel(channel_name)
+            
+            channel.send({
+                'type': 'broadcast',
+                'event': 'update_message',
+                'payload': update_data
+            })
+            
+            logger.info(f"Broadcasted message update event to channel: {channel_name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Error broadcasting message update event: {e}")
+            return False
+
+    async def broadcast_message_delete_event(self, conversation_id: UUID, delete_data: Dict[str, Any]):
+        """Broadcast message delete event via Supabase Realtime"""
+        if not self.supabase:
+            logger.error("Supabase client not initialized")
+            return False
+        
+        try:
+            channel_name = f"conversation:{str(conversation_id)}"
+            channel = self.supabase.channel(channel_name)
+            
+            channel.send({
+                'type': 'broadcast',
+                'event': 'delete_message',
+                'payload': delete_data
+            })
+            
+            logger.info(f"Broadcasted message delete event to channel: {channel_name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Error broadcasting message delete event: {e}")
+            return False
+
+    async def broadcast_typing_event(self, conversation_id: UUID, typing_data: Dict[str, Any]):
+        """Broadcast typing event via Supabase Realtime"""
+        if not self.supabase:
+            logger.error("Supabase client not initialized")
+            return False
+        
+        try:
+            channel_name = f"conversation:{str(conversation_id)}"
+            channel = self.supabase.channel(channel_name)
+            
+            channel.send({
+                'type': 'broadcast',
+                'event': 'typing',
+                'payload': typing_data
+            })
+            
+            logger.info(f"Broadcasted typing event to channel: {channel_name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Error broadcasting typing event: {e}")
+            return False
+
 
 # Create a singleton instance
 supabase_realtime = SupabaseRealtimeService()
