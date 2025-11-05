@@ -617,6 +617,16 @@ def get_conversation_messages(
     return result
 
 
+def get_message_by_id(db: Session, message_id: UUID) -> Optional[ChatMessage]:
+    """Get a message by ID with sender information"""
+    return db.query(ChatMessage).filter(
+        ChatMessage.id == message_id,
+        ChatMessage.is_deleted == False
+    ).options(
+        joinedload(ChatMessage.sender)
+    ).first()
+
+
 def update_message(
     db: Session, 
     message_id: UUID, 
