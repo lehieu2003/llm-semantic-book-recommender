@@ -262,10 +262,9 @@ async def update_connection(
     current_user: dict = Depends(get_current_user)
 ):
     """
-    Update a connection status (accept, reject, block).
+    Update a connection status (accept, reject).
     
     Only the target user can accept or reject a connection request.
-    Either user can block the connection.
     """
     try:
         connection = user_chat_service.update_connection_status(db, connection_id, update_data.status)
@@ -278,14 +277,14 @@ async def update_connection(
 
 @router.get("/connections", response_model=List[Dict[str, Any]])
 async def get_connections(
-    status: Optional[str] = Query(None, description="Filter connections by status: pending, accepted, rejected, blocked"),
+    status: Optional[str] = Query(None, description="Filter connections by status: pending, accepted, rejected"),
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user)
 ):
     """
     Get all connections for the current user.
     
-    Optionally filter by status: pending, accepted, rejected, blocked.
+    Optionally filter by status: pending, accepted, rejected.
     Returns connection details with user information (name, email, avatar) for both users.
     """
     try:
