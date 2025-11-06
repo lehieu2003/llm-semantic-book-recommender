@@ -1,3 +1,4 @@
+import asyncio
 import os
 import psycopg
 import bcrypt
@@ -9,7 +10,7 @@ import httpx
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List
 from urllib.parse import urlencode
-
+from .mail import send_email
 from app.core.config import settings
 
 # JWT configuration
@@ -237,6 +238,11 @@ class UserService:
             conn.close()
     
     async def forgot_password(self, email: str):
+        content = "Link reset password here "
+        with open("assets/template.html", "r", encoding="utf-8") as f:
+            content = f.read()
+    
+        # send_email
         """Handle forgot password by generating a reset token."""
         conn = self.get_db_conn()
         if not conn:
@@ -271,13 +277,20 @@ class UserService:
                 )
                 
                 conn.commit()
-                
+                content = content.replace("{{user_name}}", user[1])
+                content = content.replace("{{reset_link}}", f"{os.environ['RESET_PASSWORD_URL']}?token={reset_token}")
+                send_email(
+                    to_email=email,
+                    subject="Password Reset Request",
+                    body=content
+                )
                 return {
                     "success": True,
                     "message": "Password reset token generated",
                     "reset_token": reset_token
                 }
         
+
         except Exception as e:
             print(f"❌ Error in forgot password: {e}")
             return {"success": False, "error": str(e)}
