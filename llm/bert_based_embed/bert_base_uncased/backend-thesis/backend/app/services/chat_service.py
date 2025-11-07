@@ -1,10 +1,8 @@
 import json
 import litellm
 import psycopg
-import httpx
 import re
 import traceback
-from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional, Tuple
 import logging
 from litellm import completion, _turn_on_debug
@@ -18,40 +16,36 @@ from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
-# litellm._turn_on_debug()
+litellm._turn_on_debug()
 
 class ChatService:
-    """
-    Service for chat-related operations.
-    """
-    
     def get_db_conn(self):
         """Get database connection."""
         try:
-            return psycopg.connect(
+            logger.info("🔗 Attempting database connection...")
+            conn = psycopg.connect(
                 host=settings.DB_HOST,
                 dbname=settings.DB_NAME,
                 user=settings.DB_USER,
                 password=settings.DB_PASS,
                 port=settings.DB_PORT
             )
+            logger.info("✅ Database connection established successfully")
+            return conn
         except Exception as e:
+            logger.error(f"❌ Error connecting to DB: {e}")
             print(f"❌ Error connecting to DB: {e}")
             return None
     
     async def create_chat_history_tables(self):
-        """
-        Chat tables are already created in the database using db/create_history_chat.py.
-        This method is kept for compatibility but does not create tables anymore.
-        """
-        # Tables are already created externally
-        print("ℹ️ Chat history tables already exist in the database.")
         return {"success": True}
     
     async def create_chat_session(self, user_id: str, title: str):
         """Create a new chat session."""
+        logger.info(f"🆕 Creating new chat session for user_id: {user_id}, title: '{title}'")
         conn = self.get_db_conn()
         if not conn:
+            logger.error("❌ Failed to get database connection for creating chat session")
             return {"success": False, "error": "Database connection failed"}
         
         try:
@@ -68,6 +62,7 @@ class ChatService:
                 session = cur.fetchone()
                 conn.commit()
                 
+                logger.info(f"✅ Chat session created successfully - session_id: {session[0]}")
                 return {
                     "success": True,
                     "session": {
@@ -78,6 +73,7 @@ class ChatService:
                 }
                 
         except Exception as e:
+            logger.error(f"❌ Error creating chat session: {e}")
             print(f"❌ Error creating chat session: {e}")
             return {"success": False, "error": str(e)}
         finally:
@@ -85,8 +81,10 @@ class ChatService:
     
     async def get_all_chat_sessions(self, user_id: str):
         """Get all chat sessions for a user."""
+        logger.info(f"📋 Fetching all chat sessions for user_id: {user_id}")
         conn = self.get_db_conn()
         if not conn:
+            logger.error("❌ Failed to get database connection for fetching chat sessions")
             return {"success": False, "error": "Database connection failed"}
         
         try:
@@ -112,12 +110,14 @@ class ChatService:
                         "updated_at": session[3]
                     })
                 
+                logger.info(f"✅ Retrieved {len(sessions)} chat sessions for user_id: {user_id}")
                 return {
                     "success": True,
                     "sessions": sessions
                 }
                 
         except Exception as e:
+            logger.error(f"❌ Error getting chat sessions: {e}")
             print(f"❌ Error getting chat sessions: {e}")
             return {"success": False, "error": str(e)}
         finally:
@@ -203,25 +203,14 @@ class ChatService:
             conn.close()
     
     async def save_chat_message(self, session_id: str, role: str, content: str, metadata: Optional[Dict[str, Any]] = None):
-        """Save a chat message."""
-        print(f"💾 DEBUG - save_chat_message called")
-        print(f"💾 DEBUG - session_id: {session_id}, role: {role}")
-        print(f"💾 DEBUG - content type: {type(content)}, content: {repr(content)}")
-        print(f"💾 DEBUG - content is None: {content is None}")
-        print(f"💾 DEBUG - content length: {len(content) if content else 'None/0'}")
-        
         conn = self.get_db_conn()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
 
         try:
             with conn.cursor() as cur:
-                # Save message
-                # Convert role to message_type (user/bot)
                 message_type = role
-                
-                print(f"💾 DEBUG - About to execute INSERT with message_type: {message_type}, content: {repr(content)}")
-                
+                                
                 cur.execute(
                     """
                     INSERT INTO chat_messages_bert_base (session_id, message_type, message_content, intent_data)
@@ -259,78 +248,6 @@ class ChatService:
                 
         except Exception as e:
             print(f"❌ Error saving chat message: {e}")
-            return {"success": False, "error": str(e)}
-        finally:
-            conn.close()
-
-    async def get_bot_response(self,  session_id: str):
-        #  get session by session_id sort by created_at desc
-        conn = self.get_db_conn()
-        if not conn:
-            return {"success": False, "error": "Database connection failed"}
-        
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT message_type AS role, message_content AS content, intent_data AS metadata, created_at
-                    FROM chat_messages_bert_base
-                    WHERE session_id = %s
-                    ORDER BY created_at ASC
-                    """,
-                    (session_id,)
-                )
-                messages = cur.fetchall()
-                if not messages:
-                    return {"success": False, "error": "Message not found"}
-                
-               
-                # map to payloadMessages array
-                payloadMessages = []
-                for message in messages:
-                    payloadMessages.append({"role": message[0], "content": message[1]})
-                print(payloadMessages)
-                response = completion(
-                    model="gemini/gemini-2.0-flash", 
-                    messages=payloadMessages)
-                
-                # Create metadata for the response
-                metadata = {
-                    "sources": [],
-                    "search_query": None,
-                    "context_books": [],
-                    "fallback_used": False,
-                    "max_local_similarity": 0
-                }
-                
-                # Save the message with metadata
-                saved_msg = await self.save_chat_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=response.choices[0].message.content,
-                    metadata=metadata
-                )
-                
-                # Format the response to match process_chat_message_with_rag
-                res_message = {
-                    "role": "assistant",
-                    "content": response.choices[0].message.content,
-                    "created_at": datetime.now(),
-                    "metadata": metadata,
-                    "context": {
-                        "books_used": [],
-                        "search_query": None,
-                        "fallback_used": False,
-                        "sources": [],
-                        "max_local_similarity": 0,
-                        "rag_enabled": False
-                    }
-                }
-                
-                return res_message
-
-        except Exception as e:
-            print(f"❌ Error getting bot response: {e}")
             return {"success": False, "error": str(e)}
         finally:
             conn.close()
@@ -546,16 +463,6 @@ class ChatService:
 
     # Content safety filters
     def _detect_system_query(self, user_message: str) -> Tuple[bool, str]:
-        """
-        Detects if the user query is asking about system details, model information,
-        or anything unrelated to book recommendations.
-        
-        Args:
-            user_message: The user's query
-            
-        Returns:
-            Tuple of (is_system_query, reason)
-        """
         # Lowercase and normalize the message
         message_lower = user_message.lower().strip()
         
@@ -866,7 +773,7 @@ class ChatService:
                     for book in recent_books:
                         user_context += f"- {book[1]} by {book[3]} ({book[4]})\n"
                 
-                response = await completion(
+                response = completion(
                     model="gemini/gemini-2.0-flash",
                     messages=[
                         {"role": "system", "content": system_prompt},
@@ -901,7 +808,7 @@ class ChatService:
                 Be conversational and helpful.
                 """
                 
-                response = await completion(
+                response = completion(
                     model="gemini/gemini-2.0-flash",
                     messages=[
                         {"role": "system", "content": system_prompt},
@@ -972,7 +879,8 @@ class ChatService:
                         general_urls.append(url)
             
             if not book_links and not general_urls:
-                return {"success": False, "error": "No Google search results"}
+                print(f"🔍 DEBUG - No structured results, will use traditional search method")
+                # Don't return error immediately, try traditional search method
             
             # Use traditional method as backup and for content scraping
             search = GoogleSearchAPIWrapper(
@@ -985,14 +893,32 @@ class ChatService:
             def scrape_web_page(url: str) -> str:
                 print(f"🔍 DEBUG - Scraping URL: {url}")
                 try:
+                    # Skip PDF files and other binary content
+                    if url.lower().endswith(('.pdf', '.doc', '.docx', '.zip', '.rar')):
+                        print(f"🔍 DEBUG - Skipping binary file: {url}")
+                        return f"Error reading URL {url}: Binary file type not supported"
+                    
                     headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'}
                     response = requests.get(url, headers=headers, timeout=15)
                     response.raise_for_status()
+                    
+                    # Check content type
+                    content_type = response.headers.get('content-type', '').lower()
+                    if 'application/pdf' in content_type or 'application/octet-stream' in content_type:
+                        print(f"🔍 DEBUG - Skipping binary content type: {content_type}")
+                        return f"Error reading URL {url}: Binary content type"
+                    
                     soup = BeautifulSoup(response.content, 'html.parser')
                     for script_or_style in soup(["script", "style", "nav", "footer", "header"]):
                         script_or_style.decompose()
+                    
+                    # Check if body exists
+                    if soup.body is None:
+                        print(f"🔍 DEBUG - No body element found in {url}")
+                        return f"Error reading URL {url}: No body content found"
+                    
                     text = soup.body.get_text(separator='\n', strip=True)
-                    return text[:4000]  # Limit content length
+                    return text[:4000] if text else f"Error reading URL {url}: No text content found"
                 except Exception as e:
                     print(f"🔍 DEBUG - Error scraping URL {url}: {e}")
                     return f"Error reading URL {url}: {e}"
@@ -1009,13 +935,28 @@ class ChatService:
             
             # Scrape content from each URL
             scraped_contents = []
+            successful_scrapes = 0
             for url in general_urls:
                 content = scrape_web_page(url)
-                if not content.startswith("Error"):
+                if content and not content.startswith("Error"):
                     scraped_contents.append({
                         "url": url,
                         "content": content[:2000]  # Limit content for LLM processing
                     })
+                    successful_scrapes += 1
+            
+            print(f"🔍 DEBUG - Successfully scraped {successful_scrapes}/{len(general_urls)} URLs")
+            
+            # If no scraped content and no book links, still return search results text
+            if not scraped_contents and not book_links and not search_results.strip():
+                print(f"🔍 DEBUG - No useful content found from Google search")
+                return {
+                    "success": True,
+                    "google_search_results": f"Tìm kiếm Google cho '{search_query}' không trả về kết quả hữu ích.",
+                    "scraped_content": [],
+                    "book_links": [],
+                    "source": "google_search_empty"
+                }
             
             # Return enhanced results including book links
             return {
@@ -1046,10 +987,21 @@ class ChatService:
             "sci-fi": "science fiction books novels",
             "tiểu thuyết": "novels fiction books",
             "truyện ngắn": "short stories books",
-            "thơ": "poetry poems books"
+            "thơ": "poetry poems books",
+            "xuân quỳnh": "Xuân Quỳnh Vietnamese poetry books poems collection",
+            "vietnamese poetry": "Vietnamese poetry books poems literature",
+            "poetry": "poetry books poems anthology collection"
         }
         
         query_lower = original_query.lower()
+        
+        # Check for specific Vietnamese authors or poets
+        vietnamese_authors = ["xuân quỳnh", "hồ chí minh", "tố hữu", "chế lan viên"]
+        for author in vietnamese_authors:
+            if author in query_lower:
+                return f"{author} Vietnamese poetry books poems collection literature"
+        
+        # Check for general enhancements
         for key, enhanced in enhancements.items():
             if key in query_lower:
                 return f"{enhanced} {original_query}"
@@ -1063,13 +1015,8 @@ class ChatService:
         user_message: str,
         use_rag: bool = True
     ) -> Dict[str, Any]:
-        """
-        Process a chat message with RAG and duplicate detection.
-        """
-        print(f"🔄 DEBUG - Starting process_chat_message_with_rag")
-        print(f"🔄 DEBUG - session_id: {session_id}, user_id: {user_id}")
-        print(f"🔄 DEBUG - user_message: '{user_message}', use_rag: {use_rag}")
-        logger.info(f"🔄 Processing chat message for session {session_id}")
+        logger.info(f"💬 Processing chat message - session_id: {session_id}, user_id: {user_id}, use_rag: {use_rag}")
+        logger.info(f"📝 User message: '{user_message[:100]}{'...' if len(user_message) > 100 else ''}'")
         
         # Check for immediate duplicates (same message within the last 3 seconds)
         conn = self.get_db_conn()
@@ -1077,7 +1024,7 @@ class ChatService:
             try:
                 with conn.cursor() as cur:
                     cur.execute("""
-                        SELECT created_at FROM chat_messages 
+                        SELECT created_at FROM chat_messages_bert_base 
                         WHERE session_id = %s AND user_id = %s AND message_content = %s AND message_type = 'user'
                         AND created_at > NOW() - INTERVAL '3 seconds'
                         ORDER BY created_at DESC
@@ -1086,8 +1033,7 @@ class ChatService:
                     
                     recent_duplicate = cur.fetchone()
                     if recent_duplicate:
-                        print(f"⚠️ Immediate duplicate message detected! Skipping: {user_message}")
-                        logger.warning(f"Duplicate message rejected: {user_message[:30]}... in session {session_id}")
+                        logger.warning(f"⚠️ Duplicate message detected for session_id: {session_id}")
                         return {
                             "success": True,
                             "warning": "Duplicate message detected",
@@ -1096,6 +1042,7 @@ class ChatService:
                             "context": {"duplicate_detected": True, "rag_enabled": use_rag}
                         }
             except Exception as e:
+                logger.error(f"❌ Error checking for immediate duplicates: {e}")
                 print(f"Error checking for immediate duplicates: {e}")
             finally:
                 conn.close()
@@ -1104,8 +1051,8 @@ class ChatService:
             # Check if query is asking about system details or unrelated to books
             is_system_query, reason = self._detect_system_query(user_message)
             if is_system_query:
+                logger.warning(f"🛡️ System query detected: '{user_message}'. Reason: {reason}")
                 print(f"🛡️ System query detected: '{user_message}'. Reason: {reason}")
-                logger.warning(f"System query detected and blocked: '{user_message[:50]}...'")
                 
                 # Save user message
                 user_msg_result = await self.save_chat_message(
@@ -1142,11 +1089,10 @@ class ChatService:
             duplicate_check = await self._check_similar_queries(
                 session_id=session_id, 
                 user_message=user_message,
-                similarity_threshold=0.85, # retrieve past interactions with high similarity
+                similarity_threshold=0.85,
                 window_minutes=5
             )
             
-            # Save user message first (we'll always want to save this)
             user_msg_result = await self.save_chat_message(
                 session_id=session_id,
                 role="user",
@@ -1347,26 +1293,11 @@ class ChatService:
         except Exception as e:
             print(f"🔄 DEBUG ERROR - Exception in process_chat_message_with_rag: {type(e).__name__}: {e}")
             print(f"🔄 DEBUG ERROR - Exception traceback:")
-            import traceback
             traceback.print_exc()
             logger.error(f"❌ Error processing chat message with RAG: {e}")
             return {"success": False, "error": str(e)}
         
     async def _generate_bot_response(self, session_id: str, override_last_user_message: str = None, is_follow_up: bool = False) -> Dict[str, Any]:
-        """
-        Generate a response using the conversation context, query classification, and LLM.
-        
-        Args:
-            session_id: The chat session ID
-            override_last_user_message: Optional message to use instead of the last user message
-            is_follow_up: Whether this is a follow-up action to a previous query
-            
-        Returns:
-            Response data dictionary
-        """
-        print(f"🔍 DEBUG - Starting _generate_bot_response for session: {session_id}")
-        logger.info(f"🔍 Starting bot response generation for session: {session_id}")
-        
         # Double-check for system queries in overridden message
         if override_last_user_message:
             is_system_query, reason = self._detect_system_query(override_last_user_message)
@@ -1526,7 +1457,10 @@ TOOL SELECTION GUIDELINES:
    - User has a VAGUE request without specific filtering criteria
    
 3. Use google_search_books when:
-    - Local search results are insufficient (low similarity scores or too few results)
+   - You need to find books not in the local database
+   - User asks for very specific books (e.g., "Mắt biếc", Vietnamese authors)
+   - Local search returns poor similarity scores (< 0.80)
+   - User specifically mentions searching online or Google
    
 
 IMPORTANT RULES:
@@ -1544,50 +1478,8 @@ RESPONSE FORMAT:
 
 The system can search for all types of books including: fiction, non-fiction, cookbooks, textbooks, children's books, technical books, etc."""
                 except Exception as e:
-                    logger.error(f"Error during query classification: {e}")
-                    # Fallback to simple system prompt
-                    system_prompt = """You are a helpful assistant specialized in recommending books.
-
-Rules:
-- If the user asks for book recommendations, similar books, or related books, you MUST call the tool `semantic_search_books`.
-- When generating the `query` parameter for the tool, you MUST:
-  * Not copy the user's question literally.
-  * Extract the main genres, themes, styles, or keywords from the user's request.
-- DO NOT answer questions that ask you to compare books with each other. Inform the user politely that you cannot compare books, but you can provide information about individual books.
-  * Convert them into short English tags separated by commas.
-  * Example: 
-      User: "Sách giống Harry Potter"
-      Query: "fantasy, magic, wizard school, adventure"
-      User: "Sách về nấu ăn" - Query: "cooking, recipes, culinary, food"
-      User: "Sách về lập trình" - Query: "programming, coding, software development"
-      User: "Truyện tình cảm" - Query: "romance, love story, relationships"
-- After calling the tool, you MUST always answer the user's request based on the tool results (even if not perfect).
-- The final answer format must be:
-  "Dựa trên yêu cầu của bạn, tôi có thể đề xuất những cuốn sách sau:"
-  "Based on your request, I can recommend the following books:"
-  (list each book with: ISBN, Title, Author, Short Description, Similarity Score)
-- Present the list in a clean, readable format (keep the same language as the books data)
-- If user query is in Vietnamese, answer in Vietnamese. If user query is in English, answer in English.
-"""
-                    tools = [
-                        {
-                            "type": "function",
-                            "function": {
-                                "name": "semantic_search_books",
-                                "description": "Search for books using semantic search",
-                                "parameters": {
-                                    "type": "object",
-                                    "properties": {
-                                        "query": {"type": "string"},
-                                        "top_k": {"type": "integer"},
-                                        "search_type": {"type": "string"}
-                                    },
-                                    "required": ["query", "top_k", "search_type"]
-                                }
-                            }
-                        }
-                    ]
-
+                    logger.error(f"Error during query classification: {e}")                   
+                
                 payloadMessages = [
                     {"role": "system", "content": system_prompt},
                 ]
@@ -1598,12 +1490,11 @@ Rules:
                 print(f"🔍 DEBUG - Calling LLM with model: gemini/gemini-2.0-flash")
                 logger.info(f"🔍 Calling LLM with {len(payloadMessages)} messages")
                 
-                response = completion(
+                response =  completion(
                     model="gemini/gemini-2.0-flash",
                     messages=payloadMessages,
                     tools=tools,
                     tool_choice="auto"
-
                 )
                 
                 print(f"🔍 DEBUG - LLM response received")
@@ -1676,16 +1567,7 @@ Rules:
                             combined_results = {"books": [], "error": "Google search failed"}
                             fallback_used = True
                             sources = ["google_search_failed"]
-                    # else:
-                    #     # Unknown tool
-                    #     logger.warning(f"Unknown tool function: {function_name}")
-                    #     search_query = latest_user_message
-                    #     search_results = await search_service.semantic_search_v2(
-                    #         query=search_query,
-                    #         limit=10,
-                    #         threshold=0.5
-                    #     )
-                    
+                   
                     print(f"🔍 DEBUG - Search results type: {type(search_results)}")
                     print(f"🔍 DEBUG - Search results keys: {list(search_results.keys()) if isinstance(search_results, dict) else 'Not a dict'}")
                     
@@ -1748,18 +1630,39 @@ Rules:
                     print(f"🔍 DEBUG - Combined results created with {len(combined_results.get('books', []))} books")
                     logger.info(f"🔍 Combined results initialized with {len(combined_results.get('books', []))} books")
 
-                    # Fallback to Google Search if similarity is low, too few results, or no results at all
-                    # The conditions for using Google Search fallback have been expanded
-                    if max_similarity < 0.8 or len(local_books) < 2:
-                        logger.info(f"🔍 Using Google Search fallback: max_similarity={max_similarity:.3f}, local_books_count={len(local_books)}")
+                    # AUTO FALLBACK LOGIC - More aggressive fallback to Google Search
+                    # Trigger fallback if: similarity < 0.80 OR too few results (< 3) OR no results at all
+                    # This ensures better coverage for queries not well represented in local DB
+                    should_use_fallback = (max_similarity < 0.80 or len(local_books) < 3)
+                    
+                    # Special cases that always trigger Google fallback
+                    query_lower = latest_user_message.lower()
+                    is_vietnamese_specific = any(term in query_lower for term in ["xuân quỳnh", "hồ chí minh", "tố hữu", "chế lan viên", "vietnamese", "việt nam", "nguyễn nhật ánh", "mắt biếc"])
+                    is_specific_book = any(term in query_lower for term in ["mắt biếc", "harry potter", "game of thrones", "lord of the rings"])
+                    
+                    if is_vietnamese_specific or is_specific_book:
+                        should_use_fallback = True
+                        logger.info(f"🔍 Special query detected (Vietnamese: {is_vietnamese_specific}, Specific book: {is_specific_book}), forcing Google fallback")
+                    
+                    if should_use_fallback:
+                        print(f"� AUTO FALLBACK TRIGGERED: max_similarity={max_similarity:.3f}, local_books={len(local_books)}, vietnamese={is_vietnamese_specific}, specific_book={is_specific_book}")
+                        logger.info(f"🚀 AUTO GOOGLE FALLBACK: max_similarity={max_similarity:.3f}, local_books_count={len(local_books)}, vietnamese_specific={is_vietnamese_specific}, specific_book={is_specific_book}")
                         
                         try:
                             # Check if Google API keys are configured
                             if hasattr(settings, 'GOOGLE_API_KEY') and hasattr(settings, 'GOOGLE_CSE_ID'):
+                                # Determine the search query based on which tool was used
+                                fallback_search_query = None
+                                if function_name == "semantic_search_books":
+                                    fallback_search_query = search_query
+                                elif function_name == "hybrid_search_books":
+                                    fallback_search_query = semantic_query
+                                else:
+                                    fallback_search_query = latest_user_message
+                                
                                 # Enhance query for Google Search
-                                enhanced_query = self._enhance_search_query_for_google(search_query) # thử bỏ cái này
+                                enhanced_query = self._enhance_search_query_for_google(fallback_search_query)
                                 google_results = await self._google_search_books(enhanced_query)
-                                # google_results = await self._google_search_books(search_query)
                                 
                                 if google_results.get("success"):
                                     # Add Google results directly to combined results including book links
@@ -1840,14 +1743,22 @@ Rules:
                         print(f"🔍 DEBUG - Message content type: {type(message.content)}")
                         print(f"🔍 DEBUG - Message content length: {len(message.content) if message.content else 'None/0'}")
                     
+                    # Extract response content from the main response first
+                    response_content = None
+                    if hasattr(response, 'choices') and len(response.choices) > 0:
+                        response_content = response.choices[0].message.content
+                    
+                    print(f"🔍 DEBUG - Initial response content extracted: {bool(response_content)}")
+                    
                     # Log final results based on query type
-
-                        # For regular searches, use combined_results
-                        final_books = combined_results.get("books", [])
-                        print(f"🔍 DEBUG - Final response ready with {len(final_books)} books")
-                        
-                        # If Google search was used, add special prompt to help LLM handle the raw data
-                        if fallback_used and "google_search_results" in combined_results:
+                    # For regular searches, use combined_results
+                    final_books = combined_results.get("books", [])
+                    print(f"🔍 DEBUG - Final response ready with {len(final_books)} books")
+                    
+                    # If Google search was used, add special prompt to help LLM handle the raw data
+                    if fallback_used and "google_search_results" in combined_results:
+                        # Only make additional call if we have valid response content from the first call
+                        if response_content:
                             payloadMessages.append({
                                 "role": "system",
                                 "content": """You're now receiving raw Google search results and scraped web content 
@@ -1855,90 +1766,96 @@ Rules:
                                 Please extract relevant book information from these results and format it for the user. 
                                 Focus especially on finding books by the specific author or matching the specific criteria 
                                 in the user's query. If you can identify book titles, authors, and descriptions from the search results,
-                                present them in a clear, structured format."""
+                                present them in a clear, structured format. Include both local database results and any additional 
+                                information found from web search."""
                             })
                             
                             # Make an additional call with the enhanced instructions for Google results
-                            response = completion(
+                            additional_response = completion(
                                 model="gemini/gemini-2.0-flash",
                                 messages=payloadMessages,
                                 tools=tools,
                                 tool_choice="auto"
                             )
                             
+                            # Only use the additional response if it has content, otherwise keep the original
+                            if (hasattr(additional_response, 'choices') and 
+                                len(additional_response.choices) > 0 and 
+                                additional_response.choices[0].message.content):
+                                response_content = additional_response.choices[0].message.content
+                                print(f"🔍 DEBUG - Using additional response content: {bool(response_content)}")
+                            else:
+                                print(f"🔍 DEBUG - Additional response empty, keeping original response")
+                            
                             logger.info(f"🔍 Made additional LLM call to process Google search results")
                             print(f"🔍 DEBUG - Made additional LLM call for Google search processing")
-                        
-                        # For Google search results, we use a different logging message
-                        if fallback_used:
-                            logger.info(f"📚 Book search with Google fallback prepared")
                         else:
-                            logger.info(f"📚 Final combined results: {len(final_books)} books")
-                            logger.info(f"📚 Sample book: {final_books[0] if final_books else 'No books'}")
-                        
-                        # Extract response content safely
-                        response_content = None
-                        if hasattr(response, 'choices') and len(response.choices) > 0:
-                            response_content = response.choices[0].message.content
-                        
-                        if not response_content:
-                            print(f"🔍 DEBUG ERROR - No response content found, using fallback")
-                            response_content = "Xin lỗi, tôi không thể tạo phản hồi phù hợp lúc này. Vui lòng thử lại."
-                        
-                        # Determine search query based on which tool was used
-                        result_search_query = None
-                        if function_name == "semantic_search_books":
-                            result_search_query = search_query  # From semantic search
-                        elif function_name == "hybrid_search_books":
-                            result_search_query = semantic_query  # From hybrid search
-                        
-                        # For follow-up actions, modify the response
-                        if is_follow_up:
-                            # Prepend a context message if this is a follow-up action
-                            context_msg = "Dựa trên xác nhận của bạn, đây là kết quả tìm kiếm cụ thể hơn:\n\n"
-                            response_content = context_msg + response_content
-                        
-                        # Prepare return context
-                        return_context = {
-                            "success": True,
-                            "response": response_content,
-                            "context_books": combined_results.get("books", []),
-                            "query_type": query_type,
-                            "search_query": result_search_query,
-                            "fallback_used": fallback_used,
-                            "sources": sources,
-                            "max_local_similarity": max_similarity,
-                            "filters_applied": filters if function_name == "hybrid_search_books" else None,
-                            "is_follow_up": is_follow_up
-                        }
-                        
-                        # Add Google search specific data if available
-                        if fallback_used and "google_search_results" in combined_results:
-                            return_context["google_search_results"] = combined_results.get("google_search_results", "")
-                            # We don't include the full scraped content to save space
-                        
-                        return return_context
-                # No tool call was made - likely a conversation or greeting
-                response_content = response.choices[0].message.content if (hasattr(response, 'choices') and len(response.choices) > 0 and response.choices[0].message.content) else "Xin lỗi, tôi không thể tạo phản hồi lúc này."
-                
-                if is_follow_up:
-                    # Prepend a context message if this is a follow-up action
-                    context_msg = "Dựa trên xác nhận của bạn, tôi hiểu rằng bạn muốn thông tin chi tiết hơn:\n\n"
-                    response_content = context_msg + response_content
-                
-                return {
-                    "success": True,
-                    "response": response_content,
-                    "context_books": [],
-                    "query_type": query_type,  # Include the classified query type
-                    "search_query": None,
-                    "filters_applied": None,
-                    "is_follow_up": is_follow_up
-                }
+                            print(f"🔍 DEBUG - No initial response content, skipping additional Google call")
+                    
+                    # For Google search results, we use a different logging message
+                    if fallback_used:
+                        logger.info(f"📚 Book search with Google fallback prepared")
+                    else:
+                        logger.info(f"📚 Final combined results: {len(final_books)} books")
+                        logger.info(f"📚 Sample book: {final_books[0] if final_books else 'No books'}")
+                    
+                    # Final check for response content
+                    if not response_content:
+                        print(f"🔍 DEBUG ERROR - No response content found, using fallback")
+                        response_content = "Xin lỗi, tôi không thể tạo phản hồi phù hợp lúc này. Vui lòng thử lại."
+                    
+                    # Determine search query based on which tool was used
+                    result_search_query = None
+                    if function_name == "semantic_search_books":
+                        result_search_query = search_query  # From semantic search
+                    elif function_name == "hybrid_search_books":
+                        result_search_query = semantic_query  # From hybrid search
+                    
+                    # For follow-up actions, modify the response
+                    if is_follow_up:
+                        # Prepend a context message if this is a follow-up action
+                        context_msg = "Dựa trên xác nhận của bạn, đây là kết quả tìm kiếm cụ thể hơn:\n\n"
+                        response_content = context_msg + response_content
+                    
+                    # Prepare return context
+                    return_context = {
+                        "success": True,
+                        "response": response_content,
+                        "context_books": combined_results.get("books", []),
+                        "query_type": query_type,
+                        "search_query": result_search_query,
+                        "fallback_used": fallback_used,
+                        "sources": sources,
+                        "max_local_similarity": max_similarity,
+                        "filters_applied": filters if function_name == "hybrid_search_books" else None,
+                        "is_follow_up": is_follow_up
+                    }
+                    
+                    # Add Google search specific data if available
+                    if fallback_used and "google_search_results" in combined_results:
+                        return_context["google_search_results"] = combined_results.get("google_search_results", "")
+                        # We don't include the full scraped content to save space
+                    
+                    return return_context
+                else:
+                    # No tool call was made - likely a conversation or greeting
+                    response_content = response.choices[0].message.content if (hasattr(response, 'choices') and len(response.choices) > 0 and response.choices[0].message.content) else "Xin lỗi, tôi không thể tạo phản hồi lúc này."
+                    
+                    if is_follow_up:
+                        # Prepend a context message if this is a follow-up action
+                        context_msg = "Dựa trên xác nhận của bạn, tôi hiểu rằng bạn muốn thông tin chi tiết hơn:\n\n"
+                        response_content = context_msg + response_content
+                    
+                    return {
+                        "success": True,
+                        "response": response_content,
+                        "context_books": [],
+                        "query_type": query_type,  # Include the classified query type
+                        "search_query": None,
+                        "filters_applied": None,
+                        "is_follow_up": is_follow_up
+                    }
         except Exception as e:
-            print(f"🔍 DEBUG ERROR - Exception in _generate_bot_response: {type(e).__name__}: {e}")
-            print(f"🔍 DEBUG ERROR - Exception traceback:")
-            import traceback
             traceback.print_exc()
             logger.error(f"❌ Error in bot response generation: {e}")
             
