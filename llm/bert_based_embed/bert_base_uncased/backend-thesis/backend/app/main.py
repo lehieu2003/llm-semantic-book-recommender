@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import os
 import logging
+from pathlib import Path
 
 from app.core.config import settings
 from app.core.db import initialize_db
@@ -10,7 +11,31 @@ from app.api.api import api_router
 from app.services.embedding_service import init_bert_model
 
 # Setup logging
-logging.basicConfig(level=logging.INFO)
+
+# Create logs directory if it doesn't exist
+logs_dir = Path("logs")
+logs_dir.mkdir(exist_ok=True)
+
+# Configure logging to write to both file and console
+log_format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
+# Create file handler
+file_handler = logging.FileHandler(logs_dir / "app.log", encoding='utf-8')
+file_handler.setLevel(logging.INFO)
+file_handler.setFormatter(logging.Formatter(log_format))
+
+# Create console handler
+console_handler = logging.StreamHandler()
+console_handler.setLevel(logging.INFO)
+console_handler.setFormatter(logging.Formatter(log_format))
+
+# Configure root logger
+logging.basicConfig(
+    level=logging.INFO,
+    format=log_format,
+    handlers=[file_handler, console_handler]
+)
+
 logger = logging.getLogger(__name__)
 
 # Create FastAPI app instance
