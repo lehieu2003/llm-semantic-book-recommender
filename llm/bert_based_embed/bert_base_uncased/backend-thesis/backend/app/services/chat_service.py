@@ -16,7 +16,7 @@ from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
-litellm._turn_on_debug()
+# litellm._turn_on_debug()
 
 class ChatService:
     def get_db_conn(self):
@@ -889,6 +889,9 @@ class ChatService:
             )
             search_results = search.run(enhanced_query)
             
+            print("Search result google",search_results)
+            print("Enhanced query", enhanced_query)
+            
             # Web scraping function to get content from URLs
             def scrape_web_page(url: str) -> str:
                 print(f"🔍 DEBUG - Scraping URL: {url}")
@@ -959,6 +962,7 @@ class ChatService:
                 }
             
             # Return enhanced results including book links
+            print(f"🔍 DEBUG - First scraped content: {scraped_contents[0] if scraped_contents else 'None'}")
             return {
                 "success": True,
                 "google_search_results": search_results,
@@ -1691,6 +1695,7 @@ The system can search for all types of books including: fiction, non-fiction, co
                     })
                     
                     # For search queries, use combined_results
+                    print(f"🔍 DEBUG - zzzz", combined_results.get("scraped_content", "No google search results"))
                     tool_content = combined_results
                     
                     payloadMessages.append({
@@ -1724,15 +1729,22 @@ The system can search for all types of books including: fiction, non-fiction, co
                                 "content": "Although this query has a vague classification, it contains specific enough information to provide direct recommendations without asking clarification questions. Provide recommendations based on the search results."
                             })
                     
-                    
+                    # baseURL = "http://localhost:3000/" if function_name == "google_search_books" else None
+                    # print(f"🔍 DEBUG - Second LLM call base_url: {baseURL}")
+                    import time 
+                    with open(f"debug_second_llm_paylooad{time.time()}.json", "w", encoding="utf-8") as debug_file:
+                        json.dump(payloadMessages, debug_file, ensure_ascii=False, indent=4, default=str)
+
                     response = completion(
                         model="gemini/gemini-2.0-flash",
                         messages=payloadMessages,
                         tools=tools,
-                        tool_choice="auto"
+                        tool_choice="auto",
                     )
+                  
                     
-                    print(f"🔍 DEBUG - Second LLM call completed")
+                    
+                    # print(f"🔍 DEBUG - Second LLM call completed",response.r)
                     
                     # Debug the response content
                     print(f"🔍 DEBUG - Response type: {type(response)}")
@@ -1884,3 +1896,5 @@ def get_chat_service():
     Dependency for injecting the ChatService.
     """
     return ChatService()
+
+
