@@ -61,8 +61,8 @@ class UserInDB(UserBase):
     updated_at: datetime
     
     class Config:
-        orm_mode = True
-        allow_population_by_field_name = True
+        from_attributes = True
+        populate_by_name = True
 
 class User(UserBase):
     """
@@ -73,8 +73,8 @@ class User(UserBase):
     is_active: bool
     
     class Config:
-        orm_mode = True
-        allow_population_by_field_name = True
+        from_attributes = True
+        populate_by_name = True
 
 class Token(BaseModel):
     """

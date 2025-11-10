@@ -1,13 +1,16 @@
 import smtplib
 from email.message import EmailMessage
+import dotenv
+import os
 
+dotenv.load_dotenv()
+
+EMAIL_HOST = os.getenv("EMAIL_HOST")
+EMAIL_PORT = os.getenv("EMAIL_PORT")
+EMAIL_ADDRESS = os.getenv("EMAIL_ADDRESS")
+EMAIL_PASSWORD = os.getenv("EMAIL_PASSWORD")
 def send_email(subject: str, body: str, to_email: str):
     print(f"Sending email to {to_email} with subject: {subject}")
-
-    EMAIL_HOST = "smtp.gmail.com"
-    EMAIL_PORT = 587
-    EMAIL_ADDRESS = "claude.ai.c6@gmail.com"
-    EMAIL_PASSWORD = "dqug pcwc clhg srtu"  # App Password, không phải mật khẩu Gmail
 
     msg = EmailMessage()
     msg["Subject"] = subject

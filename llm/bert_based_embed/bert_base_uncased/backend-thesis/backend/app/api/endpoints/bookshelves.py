@@ -67,7 +67,6 @@ async def add_book_to_bookshelf_by_path(
         raise HTTPException(status_code=500, detail=result["error"])
     
     return result
-
 @router.delete("/{isbn13}", response_model=Dict)
 async def remove_book_from_bookshelf(
     isbn13: str = Path(..., description="Book ISBN-13"),

@@ -143,8 +143,8 @@ def create_connection_request(db: Session, user_id: UUID, target_user_id: UUID) 
     ).first()
     
     if existing:
-        # If rejected or blocked, allow new request
-        if existing.status in ["rejected", "blocked"]:
+        # If rejected, allow new request
+        if existing.status == "rejected":
             existing.status = "pending"
             existing.user_id = user_id  # Reset initiator
             existing.connected_user_id = target_user_id
@@ -164,27 +164,58 @@ def create_connection_request(db: Session, user_id: UUID, target_user_id: UUID) 
     return connection
 
 
-def update_connection_status(db: Session, connection_id: UUID, status: str) -> UserConnection:
-    """Update a connection request status"""
+def update_connection_status(db: Session, connection_id: UUID, status: str, current_user_id: UUID) -> UserConnection:
+    """Update a connection request status - only target user can accept/reject"""
     connection = db.query(UserConnection).filter(UserConnection.id == connection_id).first()
-    if connection:
-        connection.status = status
-        db.commit()
-        db.refresh(connection)
+    if not connection:
+        raise ValueError("Connection not found")
+    
+    # Only the target user (connected_user_id) can accept or reject the request
+    if connection.connected_user_id != current_user_id:
+        raise ValueError("Only the target user can accept or reject the connection request")
+    
+    # Validate status values - remove blocked
+    if status not in ["accepted", "rejected"]:
+        raise ValueError("Status must be 'accepted' or 'rejected'")
+    
+    connection.status = status
+    db.commit()
+    db.refresh(connection)
     return connection
 
 
 def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Get all connections for a user with user details"""
-    query = db.query(UserConnection).filter(
-        or_(
-            UserConnection.user_id == user_id,
-            UserConnection.connected_user_id == user_id
+    """
+    Get connections for a user with different logic based on status:
+    - status='pending': Show pending friend requests where current user is the target (received requests)
+    - status='accepted': Show accepted connections (friends)
+    - status=None: Show all connections
+    """
+    if status == "pending":
+        # For pending status, only show requests where current user is the target (received requests)
+        query = db.query(UserConnection).filter(
+            UserConnection.connected_user_id == user_id,
+            UserConnection.status == "pending"
         )
-    )
-    
-    if status:
-        query = query.filter(UserConnection.status == status)
+    elif status == "accepted":
+        # For accepted status, show all accepted connections
+        query = db.query(UserConnection).filter(
+            or_(
+                UserConnection.user_id == user_id,
+                UserConnection.connected_user_id == user_id
+            ),
+            UserConnection.status == "accepted"
+        )
+    else:
+        # Default behavior - show all connections
+        query = db.query(UserConnection).filter(
+            or_(
+                UserConnection.user_id == user_id,
+                UserConnection.connected_user_id == user_id
+            )
+        )
+        if status:
+            query = query.filter(UserConnection.status == status)
     
     connections = query.options(
         joinedload(UserConnection.user),
@@ -199,6 +230,21 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
         # Get the user who was connected to
         target = conn.connected_user
         
+        # For pending requests, show the sender info as the main "other_user"
+        # For accepted connections, show the other user (not current user) as "other_user"
+        if status == "pending":
+            # Current user is always the target for pending requests
+            other_user = initiator
+            other_user_relation = "request_sender"
+        else:
+            # For accepted or other statuses, determine who is the "other user"
+            if conn.user_id == user_id:
+                other_user = target
+                other_user_relation = "connected_user"
+            else:
+                other_user = initiator
+                other_user_relation = "user"
+        
         conn_dict = {
             "id": str(conn.id),
             "user_id": str(conn.user_id),
@@ -206,7 +252,16 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
             "status": conn.status,
             "created_at": conn.created_at.isoformat() if conn.created_at else None,
             "updated_at": conn.updated_at.isoformat() if conn.updated_at else None,
-            # Add initiator details
+            # Add the "other user" info
+            "other_user": {
+                "id": str(other_user.id),
+                "username": other_user.username,
+                "email": other_user.email,
+                "full_name": other_user.full_name,
+                "avatar_url": other_user.avatar_url
+            } if other_user else None,
+            "other_user_relation": other_user_relation,
+            # Keep original fields for backward compatibility
             "user": {
                 "id": str(initiator.id),
                 "username": initiator.username,
@@ -214,7 +269,6 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
                 "full_name": initiator.full_name,
                 "avatar_url": initiator.avatar_url
             } if initiator else None,
-            # Add target user details
             "connected_user": {
                 "id": str(target.id),
                 "username": target.username,
@@ -226,7 +280,6 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
         result.append(conn_dict)
     
     return result
-
 
 def get_connection_between_users(db: Session, user_id: UUID, other_user_id: UUID) -> Optional[UserConnection]:
     """Get connection between two users if exists"""
@@ -421,8 +474,6 @@ def get_user_conversations(db: Session, user_id: UUID) -> List[Dict[str, Any]]:
         reverse=True
     )
     return result
-    return result
-
 
 def update_conversation(db: Session, conversation_id: UUID, update_data: schemas.ChatConversationUpdate) -> Optional[ChatConversation]:
     """Update a conversation"""
@@ -600,6 +651,7 @@ def get_conversation_messages(
                 "is_active": message.sender.is_active
             } if message.sender else None,
             "shared_book": {
+                # need to customize the book share representation remove id, book_id, commment fields   
                 "id": str(message.shared_book.id),
                 "book_id": message.shared_book.book_id,
                 "comment": message.shared_book.comment,

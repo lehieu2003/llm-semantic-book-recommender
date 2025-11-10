@@ -15,7 +15,13 @@ class UserConnectionCreate(UserConnectionBase):
 
 
 class UserConnectionUpdate(BaseModel):
-    status: str
+    status: str = Field(..., pattern="^(accepted|rejected)$")
+    
+    @validator('status')
+    def validate_status(cls, v):
+        if v not in ['accepted', 'rejected']:
+            raise ValueError('Status must be "accepted" or "rejected"')
+        return v
 
 
 class UserConnection(UserConnectionBase):
@@ -26,7 +32,7 @@ class UserConnection(UserConnectionBase):
     updated_at: Optional[datetime] = None
 
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 
 class ChatConversationBase(BaseModel):
@@ -54,7 +60,7 @@ class ChatConversation(ChatConversationBase):
     members: List["ConversationMember"] = []
 
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 
 class ConversationMemberBase(BaseModel):
@@ -79,7 +85,7 @@ class ConversationMember(ConversationMemberBase):
     user: Optional["User"] = None  # Will be populated from user.py schema
 
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 
 class ChatMessageBase(BaseModel):
@@ -108,7 +114,7 @@ class ChatMessage(ChatMessageBase):
     shared_book: Optional["BookShare"] = None
 
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 
 class BookShareBase(BaseModel):
@@ -127,7 +133,7 @@ class BookShare(BookShareBase):
     book: Optional["Book"] = None  # Will be populated from book.py schema
 
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 
 # Circular imports for forward refs

@@ -16,6 +16,15 @@ from app.models.user_chat import ConversationRole
 
 router = APIRouter()
 
+def ensure_uuid(value):
+    """Helper function to ensure a value is a UUID object"""
+    if isinstance(value, UUID):
+        return value
+    elif isinstance(value, str):
+        return UUID(value)
+    else:
+        raise ValueError(f"Cannot convert {type(value)} to UUID")
+
 # WebSocket connection manager compatible with Supabase Realtime format
 class ConnectionManager:
     def __init__(self):
@@ -62,15 +71,6 @@ class ConnectionManager:
                     del self.user_presence[conversation_id]
                 if conversation_id in self.typing_users:
                     del self.typing_users[conversation_id]
-    
-    async def send_personal_message(self, message: Dict[str, Any], user_id: UUID, conversation_id: UUID):
-        if conversation_id in self.active_connections and user_id in self.active_connections[conversation_id]:
-            try:
-                await self.active_connections[conversation_id][user_id].send_json(message)
-            except Exception as e:
-                print(f"Error sending personal message: {e}")
-                # Remove broken connection
-                self.disconnect(user_id, conversation_id)
     
     async def broadcast_to_conversation(self, event_type: str, payload: Dict[str, Any], conversation_id: UUID, exclude_user_id: Optional[UUID] = None):
         """Broadcast message in Supabase Realtime compatible format"""
@@ -170,7 +170,7 @@ async def search_users(
     try:
         return user_chat_service.search_users(
             db=db,
-            current_user_id=current_user["user_id"],
+            current_user_id=ensure_uuid(current_user["user_id"]),
             query=query,
             limit=limit,
             offset=offset
@@ -193,7 +193,7 @@ async def get_suggested_users(
     try:
         return user_chat_service.get_suggested_users(
             db=db,
-            current_user_id=current_user["user_id"],
+            current_user_id=ensure_uuid(current_user["user_id"]),
             limit=limit
         )
     except Exception as e:
@@ -246,7 +246,7 @@ async def create_connection(
     try:
         result = user_chat_service.create_connection_request(
             db=db, 
-            user_id=current_user["user_id"], 
+            user_id=ensure_uuid(current_user["user_id"]), 
             target_user_id=connection.connected_user_id
         )
         return result
@@ -267,31 +267,56 @@ async def update_connection(
     Only the target user can accept or reject a connection request.
     """
     try:
-        connection = user_chat_service.update_connection_status(db, connection_id, update_data.status)
+        connection = user_chat_service.update_connection_status(
+            db, 
+            connection_id, 
+            update_data.status, 
+            ensure_uuid(current_user["user_id"])
+        )
         if not connection:
             raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Connection not found")
         return connection
+    except ValueError as e:
+        raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to update connection: {str(e)}")
 
 
 @router.get("/connections", response_model=List[Dict[str, Any]])
 async def get_connections(
-    status: Optional[str] = Query(None, description="Filter connections by status: pending, accepted, rejected"),
+    status: Optional[str] = Query(None, description="Filter connections: 'pending' for received friend requests, 'accepted' for confirmed friends"),
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user)
 ):
     """
-    Get all connections for the current user.
+    Get connections for the current user.
     
-    Optionally filter by status: pending, accepted, rejected.
-    Returns connection details with user information (name, email, avatar) for both users.
+    Status options:
+    - 'pending': Returns friend requests that current user received (waiting for response)
+    - 'accepted': Returns confirmed friends (accepted connections)
+    - None: Returns all connections regardless of status
+    
+    For 'pending' requests, the response includes the sender's information.
+    For 'accepted' connections, the response includes the friend's information.
     """
     try:
-        return user_chat_service.get_user_connections(db, current_user["user_id"], status)
+        # Validate status parameter
+        if status and status not in ['pending', 'accepted']:
+            raise HTTPException(
+                status_code=400, 
+                detail="Status must be 'pending' or 'accepted'"
+            )
+        
+        result = user_chat_service.get_user_connections(
+            db, 
+            ensure_uuid(current_user["user_id"]), 
+            status
+        )
+        return result
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve connections: {str(e)}")
-
+        raise HTTPException(status_code=500, detail=f"Failed to get connections: {str(e)}")
 
 @router.get("/connections/with/{user_id}", response_model=Optional[schemas.UserConnection])
 async def get_connection_with_user(
@@ -305,7 +330,7 @@ async def get_connection_with_user(
     Returns the connection object if it exists, otherwise returns null.
     """
     try:
-        return user_chat_service.get_connection_between_users(db, current_user["user_id"], user_id)
+        return user_chat_service.get_connection_between_users(db, ensure_uuid(current_user["user_id"]), user_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to retrieve connection: {str(e)}")
 
@@ -324,7 +349,7 @@ async def create_conversation(
     For group conversations, at least one member besides the creator is required.
     """
     try:
-        return user_chat_service.create_conversation(db, current_user["user_id"], conversation_data)
+        return user_chat_service.create_conversation(db, ensure_uuid(current_user["user_id"]), conversation_data)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to create conversation: {str(e)}")
 
@@ -364,7 +389,7 @@ async def get_direct_conversation(
     Otherwise, a new one will be created.
     """
     try:
-        return user_chat_service.get_direct_conversation(db, current_user["user_id"], user_id)
+        return user_chat_service.get_direct_conversation(db, ensure_uuid(current_user["user_id"]), user_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get or create direct conversation: {str(e)}")
 
@@ -380,7 +405,7 @@ async def get_user_conversations(
     Returns a list of conversations with the latest message and unread count.
     """
     try:
-        return user_chat_service.get_user_conversations(db, current_user["user_id"])
+        return user_chat_service.get_user_conversations(db, ensure_uuid(current_user["user_id"]))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to retrieve conversations: {str(e)}")
 
@@ -501,7 +526,7 @@ async def mark_conversation_as_read(
     Updates the read timestamp for the user in this conversation.
     """
     try:
-        success = user_chat_service.mark_conversation_as_read(db, conversation_id, current_user["user_id"])
+        success = user_chat_service.mark_conversation_as_read(db, conversation_id, ensure_uuid(current_user["user_id"]))
         if not success:
             raise HTTPException(
                 status_code=HTTP_404_NOT_FOUND, 
@@ -532,7 +557,7 @@ async def create_message(
     """
     try:
         # Create message via service (saves to local database)
-        message, book_share = user_chat_service.create_message(db, current_user["user_id"], conversation_id, message_data)
+        message, book_share = user_chat_service.create_message(db, ensure_uuid(current_user["user_id"]), conversation_id, message_data)
         if not message:
             raise HTTPException(
                 status_code=HTTP_404_NOT_FOUND, 
@@ -602,7 +627,7 @@ async def get_conversation_messages(
     Includes is_from_current_user field to help frontend distinguish message ownership.
     """
     try:
-        return user_chat_service.get_conversation_messages(db, conversation_id, current_user["user_id"], limit, before_id)
+        return user_chat_service.get_conversation_messages(db, conversation_id, ensure_uuid(current_user["user_id"]), limit, before_id)
     except Exception as e:
         raise HTTPException(
             status_code=500, 
@@ -623,7 +648,7 @@ async def update_message(
     Users can only edit their own messages.
     """
     try:
-        message = user_chat_service.update_message(db, message_id, current_user["user_id"], update_data)
+        message = user_chat_service.update_message(db, message_id, ensure_uuid(current_user["user_id"]), update_data)
         if not message:
             raise HTTPException(
                 status_code=HTTP_404_NOT_FOUND, 
@@ -673,14 +698,14 @@ async def delete_message(
     try:
         # Get message info before deletion for broadcasting
         message = user_chat_service.get_message_by_id(db, message_id)
-        if not message or message.sender_id != current_user["user_id"]:
+        if not message or message.sender_id != ensure_uuid(current_user["user_id"]):
             raise HTTPException(
                 status_code=HTTP_404_NOT_FOUND, 
                 detail="Message not found or you don't have permission to delete it"
             )
         
         conversation_id = message.conversation_id
-        success = user_chat_service.delete_message(db, message_id, current_user["user_id"])
+        success = user_chat_service.delete_message(db, message_id, ensure_uuid(current_user["user_id"]))
         if not success:
             raise HTTPException(
                 status_code=HTTP_404_NOT_FOUND, 
@@ -691,7 +716,7 @@ async def delete_message(
         try:
             broadcast_payload = {
                 "id": str(message_id),
-                "deleted_by": str(current_user["user_id"])
+                "deleted_by": str(ensure_uuid(current_user["user_id"]))
             }
             # WebSocket broadcast
             await manager.broadcast_to_conversation("delete_message", broadcast_payload, conversation_id)
@@ -934,53 +959,6 @@ async def get_conversation_presence(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get presence: {str(e)}")
-
-
-@router.post("/conversations/{conversation_id}/typing", status_code=204)
-async def send_typing_indicator(
-    conversation_id: UUID,
-    is_typing: bool = Query(..., description="Whether user is typing"),
-    current_user: dict = Depends(get_current_user)
-):
-    """Send typing indicator to conversation"""
-    try:
-        # Get user info for typing indicator
-        user_info = {
-            "username": current_user.get("username", "Unknown"),
-            "email": current_user.get("email", "")
-        }
-        await manager.handle_typing_indicator(
-            current_user["user_id"], 
-            conversation_id, 
-            is_typing,
-            user_info
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to send typing indicator: {str(e)}")
-
-
-@router.get("/conversations/{conversation_id}/typing", response_model=Dict[str, Any])
-async def get_typing_users(
-    conversation_id: UUID,
-    current_user: dict = Depends(get_current_user)
-):
-    """Get users currently typing in conversation"""
-    try:
-        if conversation_id in manager.typing_users:
-            typing_user_ids = list(manager.typing_users[conversation_id].keys())
-            return {
-                "conversation_id": str(conversation_id),
-                "typing_users": [str(uid) for uid in typing_user_ids],
-                "count": len(typing_user_ids)
-            }
-        return {
-            "conversation_id": str(conversation_id),
-            "typing_users": [],
-            "count": 0
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to get typing users: {str(e)}")
-
 
 @router.get("/realtime/test")
 async def test_realtime_connection():
