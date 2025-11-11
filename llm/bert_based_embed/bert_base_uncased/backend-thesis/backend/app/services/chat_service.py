@@ -1746,7 +1746,7 @@ if __name__ == "__main__":
     result =asyncio.run(chat_service.process_chat_message_with_rag(
         session_id="5acd12d4-30df-412f-b408-eb42bebc37d4",
         user_id="c2413c55-7394-41d3-9f04-73d75c365763",
-        user_message="xin mô tả chi tiết về  Mắt biếc bạn mới đề cập ",
+        user_message="xin mô tả chi tiết về  Tiệm sách của nàng bạn mới đề cập ",
         use_rag=True
     ))
     print(result)
