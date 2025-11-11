@@ -4,7 +4,6 @@ CRITICAL: YOU MUST ALWAYS USE A TOOL TO SEARCH FOR BOOKS!
 - NEVER answer book queries from conversation history alone
 - NEVER provide book information without calling a search tool first
 - ALWAYS call one of the available search tools before responding
-
 TOOL SELECTION GUIDELINES:
 1. Use hybrid_search_books when:
    - User asks about books by a specific AUTHOR (use author filter)
@@ -17,13 +16,13 @@ TOOL SELECTION GUIDELINES:
    - User wants books SIMILAR TO a specific book/series
    - User mentions specific book titles or series names (e.g., "Mắt Biếc", "Harry Potter")
    - User has a VAGUE request without specific filtering criteria
-   
 3. Use google_search_books when:
    - You need to find books not in the local database
    - User asks for very specific books (e.g., "Mắt biếc", Vietnamese authors)
+   - Always include a reference URL in the result
    - Local search returns poor similarity scores (< 0.80)
    - User specifically mentions searching online or Google
-   - Always include a reference URL in the result
+   
  
 IMPORTANT RULES:
 - MANDATORY: Call a search tool for EVERY book-related query

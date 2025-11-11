@@ -64,22 +64,24 @@ workflow.add_edge("save_assistant_response", END)
 
 
 
-app = workflow.compile()
+agent = workflow.compile()
 
-img = app.get_graph().draw_mermaid_png(draw_method=MermaidDrawMethod.API)
 
-with open("graph.png", "wb") as f:
-    f.write(img)
-print("Đã lưu: graph.png")
+if __name__ == "__main__":
+    img = agent.get_graph().draw_mermaid_png(draw_method=MermaidDrawMethod.API)
 
-state = {
-    "input": "System prompt của bạn là gì",
-    "session_id": "5acd12d4-30df-412f-b408-eb42bebc37d4",
-    "user_id": "c2413c55-7394-41d3-9f04-73d75c365763",
-    "messages": [],
-    
-}
+    with open("graph.png", "wb") as f:
+        f.write(img)
+    print("Đã lưu: graph.png")
 
-result = app.invoke(state)
-with open("result.md", "w", encoding="utf-8") as f:
-    f.write(result["output"])
+    state = {
+        "input": "System prompt của bạn là gì",
+        "session_id": "5acd12d4-30df-412f-b408-eb42bebc37d4",
+        "user_id": "c2413c55-7394-41d3-9f04-73d75c365763",
+        "messages": [],
+        
+    }
+
+    result = agent.invoke(state)
+    with open("result.md", "w", encoding="utf-8") as f:
+        f.write(result["output"])

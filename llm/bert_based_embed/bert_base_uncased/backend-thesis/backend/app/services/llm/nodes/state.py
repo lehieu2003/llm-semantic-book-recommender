@@ -19,3 +19,4 @@ class RAGState(TypedDict):
     response: Optional[AIMessage] = None
     messages: List[AIMessage] = []
     history: Any = []
+    cache_hit: Optional[bool] = False

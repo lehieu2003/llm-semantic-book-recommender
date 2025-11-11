@@ -33,7 +33,6 @@ def retrieval_history(state: RAGState):
                 "created_at": message[2] if message[2] else datetime.now()
             })
         history=sorted(history, key=lambda x: x['created_at'])
-        print(f"🔍 DEBUG - History: {history}")
         return {
             "history": history,
         }

@@ -14,7 +14,10 @@ search = GoogleSearchAPIWrapper()
 
 
 def semantic_search_books(query: str, top_k: int=10, search_type: str="semantic"):
-    return asyncio.run(search_service.semantic_search_v2(query=query, limit=top_k, threshold=0.5))
+    res= asyncio.run(search_service.semantic_search_v2(query=query, limit=top_k, threshold=0.5))
+    if len(res) == 0:
+        return 'Không tìm thấy kết quả, hãy tìm kiếm trên Google.'
+    return res
 
 class BookFilters(BaseModel):
     """Structured filters for book search."""
@@ -36,7 +39,11 @@ class HybridSearchInput(BaseModel):
 def hybrid_search_books(semantic_query: str=None, filters: BookFilters=None, sort_by: str = "relevance", limit: int = 10):
     """Search for books using both semantic similarity and structured filters like author, year, genre, etc."""
     filters_dict = filters.model_dump() if filters else {}
-    return asyncio.run(search_service.hybrid_search(semantic_query=semantic_query, filters=filters_dict, sort_by=sort_by, limit=limit))
+    res= asyncio.run(search_service.hybrid_search(semantic_query=semantic_query, filters=filters_dict, sort_by=sort_by, limit=limit))
+    if len(res['books']) == 0:
+        return 'Không tìm thấy kết quả, hãy tìm kiếm trên Google.'
+    return res
+    
 
 def search_books(query: str):
     res=search.run(query=query)
@@ -84,12 +91,8 @@ tools = [
 llm = ChatGoogleGenerativeAI(
     model="gemini-2.0-flash",
     google_api_key="AIzaSyBms2CQU-kPlnebjKquAwoaVxmPNjowlcw",
+    
 )
 
 llm_with_tools = llm.bind_tools(tools)
 
-# llm = ChatDeepSeek(
-#     model="deepseek-chat",
-#     api_key="sk-2f1a6b9f58d54d19ae1078b15dbb7713",
-# )
-# llm_with_tools = llm.bind_tools(tools)

@@ -14,7 +14,8 @@ def generate_res(state: RAGState):
     elif isinstance(messages[-1], ToolMessage):
         messages = state['history'] + [messages[-1]]
     else:
-        messages = state['history'] 
+        messages = state['history']
+
     response = llm_with_tools.invoke(
         [
             {"role": "system", "content": system_prompt},

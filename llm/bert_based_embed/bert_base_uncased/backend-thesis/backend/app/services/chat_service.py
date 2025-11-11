@@ -1,3 +1,4 @@
+import asyncio
 import json
 import litellm
 import psycopg
@@ -13,6 +14,8 @@ from difflib import SequenceMatcher
 from langchain_community.utilities import GoogleSearchAPIWrapper
 import requests
 from bs4 import BeautifulSoup
+
+from app.services.llm.main import agent
 
 logger = logging.getLogger(__name__)
 
@@ -1046,298 +1049,25 @@ class ChatService:
             f"💬 Processing chat message - session_id: {session_id}, user_id: {user_id}, use_rag: {use_rag}")
         logger.info(
             f"📝 User message: '{user_message[:100]}{'...' if len(user_message) > 100 else ''}'")
-
-        # Check for immediate duplicates (same message within the last 3 seconds)
-        conn = self.get_db_conn()
-        if conn:
-            try:
-                with conn.cursor() as cur:
-                    cur.execute("""
-                        SELECT created_at FROM chat_messages_bert_base 
-                        WHERE session_id = %s AND user_id = %s AND message_content = %s AND message_type = 'user'
-                        AND created_at > NOW() - INTERVAL '3 seconds'
-                        ORDER BY created_at DESC
-                        LIMIT 1
-                    """, (session_id, user_id, user_message))
-
-                    recent_duplicate = cur.fetchone()
-                    if recent_duplicate:
-                        logger.warning(
-                            f"⚠️ Duplicate message detected for session_id: {session_id}")
-                        return {
-                            "success": True,
-                            "warning": "Duplicate message detected",
-                            "user_message": {"content": user_message, "role": "user"},
-                            "bot_message": {"content": "Tin nhắn đang được xử lý, vui lòng đợi trong giây lát.", "role": "assistant"},
-                            "context": {"duplicate_detected": True, "rag_enabled": use_rag}
-                        }
-            except Exception as e:
-                logger.error(f"❌ Error checking for immediate duplicates: {e}")
-                print(f"Error checking for immediate duplicates: {e}")
-            finally:
-                conn.close()
-
-        try:
-            # Check if query is asking about system details or unrelated to books
-            is_system_query, reason = self._detect_system_query(user_message)
-            if is_system_query:
-                logger.warning(
-                    f"🛡️ System query detected: '{user_message}'. Reason: {reason}")
-                print(
-                    f"🛡️ System query detected: '{user_message}'. Reason: {reason}")
-
-                # Save user message
-                user_msg_result = await self.save_chat_message(
-                    session_id=session_id,
-                    role="user",
-                    content=user_message
-                )
-
-                # Save blocked response
-                blocked_response = (
-                    "Xin lỗi, tôi chỉ có thể trả lời các câu hỏi liên quan đến sách và đề xuất sách. "
-                    "Tôi không thể cung cấp thông tin về hệ thống, mô hình, hoặc cách tôi hoạt động. "
-                    "Bạn có thể hỏi tôi về sách bạn quan tâm, thể loại sách, hoặc các đề xuất đọc sách không?"
-                )
-
-                bot_msg_result = await self.save_chat_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=blocked_response,
-                    metadata={"blocked_system_query": True, "reason": reason}
-                )
-
-                return {
-                    "success": True,
-                    "user_message": user_msg_result["message"],
-                    "bot_message": bot_msg_result["message"],
-                    "context": {
-                        "blocked_system_query": True,
-                        "reason": reason
-                    }
-                }
-
-            # Check for duplicate query first or confirmation responses
-            duplicate_check = await self._check_similar_queries(
-                session_id=session_id,
-                user_message=user_message,
-                similarity_threshold=0.85,
-                window_minutes=5
-            )
-
-            user_msg_result = await self.save_chat_message(
-                session_id=session_id,
-                role="user",
-                content=user_message
-            )
-
-            # Handle confirmation response ("có", "không", etc.)
-            if duplicate_check and duplicate_check.get("is_confirmation_response"):
-                logger.info(
-                    f"🔄 Confirmation response detected for session {session_id}")
-
-                # Handle "yes" response to a question
-                if duplicate_check.get("confirmed"):
-                    # Parse the last bot message to understand what action to take
-                    last_bot_message = duplicate_check.get(
-                        "last_bot_message", "")
-
-                    # Extract action from the question - the pattern we're looking for
-                    # e.g. "Bạn có muốn tôi tìm kiếm X không?"
-                    action_match = re.search(
-                        r"có muốn tôi (.*?)\s(?:không|ko|k|chứ)", last_bot_message.lower())
-                    search_match = re.search(
-                        r"tìm(?:\s+kiếm)?\s+(?:.*?)?([\w\s]+)(?:\s+không|\s+ko|\s+k|$|chứ|\?)", last_bot_message.lower())
-
-                    if search_match or action_match:
-                        # Extract search target
-                        search_target = None
-                        if action_match:
-                            action_text = action_match.group(1)
-                            search_target = re.search(
-                                r"(?:tìm|kiếm)\s+(?:.*?)?([\w\s]+)(?:$|\s+cho)", action_text)
-                            if search_target:
-                                search_target = search_target.group(1).strip()
-                        elif search_match:
-                            search_target = search_match.group(1).strip()
-
-                        if search_target:
-                            # Create a more specific search query
-                            enhanced_search = f"Tìm kiếm chính xác: {search_target} (phiên bản chính thức)"
-
-                            # Generate a new response using this search
-                            logger.info(
-                                f"� Performing follow-up search for: {enhanced_search}")
-
-                            # Generate bot response for this follow-up search
-                            follow_up_result = await self._generate_bot_response(
-                                session_id,
-                                override_last_user_message=enhanced_search,
-                                is_follow_up=True
-                            )
-
-                            if follow_up_result.get("success"):
-                                bot_msg_result = await self.save_chat_message(
-                                    session_id=session_id,
-                                    role="assistant",
-                                    content=follow_up_result["response"],
-                                    metadata={
-                                        "follow_up_action": True,
-                                        "original_query": user_message,
-                                        "enhanced_query": enhanced_search,
-                                        "context_books": follow_up_result.get("context_books", []),
-                                        "search_query": follow_up_result.get("search_query"),
-                                        "sources": follow_up_result.get("sources", [])
-                                    }
-                                )
-
-                                return {
-                                    "success": True,
-                                    "user_message": user_msg_result["message"],
-                                    "bot_message": bot_msg_result["message"],
-                                    "context": {
-                                        "follow_up_action": True,
-                                        "books_used": follow_up_result.get("context_books", []),
-                                        "search_query": follow_up_result.get("search_query"),
-                                        "sources": follow_up_result.get("sources", []),
-                                        "rag_enabled": use_rag
-                                    }
-                                }
-
-                    # Default handling for "yes" if no specific action was identified
-                    bot_response = "Tôi hiểu bạn đã xác nhận, nhưng tôi không chắc phải thực hiện hành động cụ thể nào. Bạn có thể cho tôi biết thêm chi tiết về những gì bạn đang tìm kiếm không?"
-                    bot_msg_result = await self.save_chat_message(
-                        session_id=session_id,
-                        role="assistant",
-                        content=bot_response,
-                        metadata={
-                            "confirmation_handled": True,
-                            "action_identified": False
-                        }
-                    )
-
-                    return {
-                        "success": True,
-                        "user_message": user_msg_result["message"],
-                        "bot_message": bot_msg_result["message"],
-                        "context": {
-                            "confirmation_handled": True,
-                            "rag_enabled": use_rag
-                        }
-                    }
-
-                # Handle "no" response
-                elif duplicate_check.get("rejected"):
-                    bot_response = "Hiểu rồi. Bạn cần tôi giúp gì thêm không?"
-                    bot_msg_result = await self.save_chat_message(
-                        session_id=session_id,
-                        role="assistant",
-                        content=bot_response,
-                        metadata={
-                            "rejection_handled": True
-                        }
-                    )
-
-                    return {
-                        "success": True,
-                        "user_message": user_msg_result["message"],
-                        "bot_message": bot_msg_result["message"],
-                        "context": {
-                            "rejection_handled": True,
-                            "rag_enabled": use_rag
-                        }
-                    }
-
-            # Handle duplicate query detection
-            elif duplicate_check and duplicate_check.get("duplicate_found"):
-                logger.info(
-                    f"🔄 Duplicate query detected for session {session_id}")
-
-                # Use cached response with note
-                cached_response = duplicate_check["cached_response"]
-                enhanced_response = f"Tôi nhận thấy bạn vừa hỏi câu tương tự (độ tương đồng: {duplicate_check['similarity_score']:.2f}). Đây là gợi ý từ lần trước:\n\n{cached_response}"
-
-                bot_msg_result = await self.save_chat_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=enhanced_response,
-                    metadata={
-                        "duplicate_detected": True,
-                        "original_timestamp": str(duplicate_check["original_timestamp"]),
-                        "similarity_score": duplicate_check["similarity_score"],
-                        "cached_metadata": duplicate_check["cached_metadata"]
-                    }
-                )
-
-                return {
-                    "success": True,
-                    "user_message": user_msg_result["message"],
-                    "bot_message": bot_msg_result["message"],
-                    "context": {
-                        "duplicate_detected": True,
-                        "similarity_score": duplicate_check["similarity_score"],
-                        "books_used": duplicate_check.get("cached_metadata", []),
-                        "rag_enabled": use_rag
-                    }
-                }
-
-            # Normal processing if no duplicate
-            # User message is already saved above, don't save it again
-
-            if not user_msg_result.get("success"):
-                return {"success": False, "error": "Failed to save user message"}
-
-            # Generate bot response
-            print(f"🔄 DEBUG - Calling _generate_bot_response")
-            logger.info(f"🔄 Generating bot response for session {session_id}")
-
-            bot_response_data = await self._generate_bot_response(session_id)
-
-            print(
-                f"🔄 DEBUG - Bot response generation completed, success: {bot_response_data.get('success', False)}")
-            if not bot_response_data.get("success"):
-                print(
-                    f"🔄 DEBUG ERROR - Bot response generation failed: {bot_response_data.get('error', 'Unknown error')}")
-                return {"success": False, "error": "Failed to generate bot response"}
-
-            # Save bot response
-            bot_msg_result = await self.save_chat_message(
-                session_id=session_id,
-                role="assistant",
-                content=bot_response_data["response"],
-                metadata={
-                    "context_books": bot_response_data.get("context_books", []),
-                    "search_query": bot_response_data.get("search_query"),
-                    "fallback_used": bot_response_data.get("fallback_used", False),
-                    "sources": bot_response_data.get("sources", []),
-                    "max_local_similarity": bot_response_data.get("max_local_similarity", 0)
-                }
-            )
-
-            if not bot_msg_result.get("success"):
-                return {"success": False, "error": "Failed to save bot response"}
-
-            return {
-                "success": True,
-                "user_message": user_msg_result["message"],
-                "bot_message": bot_msg_result["message"],
-                "context": {
-                    "books_used": bot_response_data.get("context_books", []),
-                    "search_query": bot_response_data.get("search_query"),
-                    "fallback_used": bot_response_data.get("fallback_used", False),
-                    "sources": bot_response_data.get("sources", []),
-                    "max_local_similarity": bot_response_data.get("max_local_similarity", 0),
-                    "rag_enabled": use_rag
-                }
+        state = {
+            "input": user_message,
+            "session_id": session_id,
+            "user_id": user_id,
+            "messages": [],
+            "history": [],
+        }
+        result = agent.invoke(state)
+        return {
+            "success": False if result["error_message"] or result["is_dangerous_input"] else True,
+            "user_message": user_message,
+            "bot_message": result["output"],
+            "context": {
+                "confirmation_handled": True,
+                "rag_enabled": use_rag,
+                "reason": result["error_message"] or result["is_dangerous_input"],
+                "blocked_system_query": result["is_dangerous_input"],
             }
-
-        except Exception as e:
-            print(
-                f"🔄 DEBUG ERROR - Exception in process_chat_message_with_rag: {type(e).__name__}: {e}")
-            print(f"🔄 DEBUG ERROR - Exception traceback:")
-            traceback.print_exc()
-            logger.error(f"❌ Error processing chat message with RAG: {e}")
-            return {"success": False, "error": str(e)}
+        }
 
     async def _generate_bot_response(self, session_id: str, override_last_user_message: str = None, is_follow_up: bool = False) -> Dict[str, Any]:
         # Double-check for system queries in overridden message
@@ -2009,3 +1739,14 @@ def get_chat_service():
     Dependency for injecting the ChatService.
     """
     return ChatService()
+
+
+if __name__ == "__main__":
+    chat_service = get_chat_service()
+    result =asyncio.run(chat_service.process_chat_message_with_rag(
+        session_id="5acd12d4-30df-412f-b408-eb42bebc37d4",
+        user_id="c2413c55-7394-41d3-9f04-73d75c365763",
+        user_message="Thế có sách nào của Nguyễn Nhật Ánh không",
+        use_rag=True
+    ))
+    print(result)
