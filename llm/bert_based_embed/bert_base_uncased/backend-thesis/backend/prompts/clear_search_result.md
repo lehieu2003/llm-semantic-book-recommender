@@ -6,7 +6,7 @@ Each item has:
 - title: the webpage title
 - link: the webpage link
 - snippet: the text snippet of that page
-
+- content : the content of page
 Goal:  
 Extract **book titles** mentioned in the snippets or titles (not article titles like “Top 15 Best Books…”).  
 Return a JSON array, where each object has the structure:

@@ -11,6 +11,7 @@ class BookItem(BaseModel):
     book_title: str = Field(description="Name of the book")
     source_name: str = Field(description="Name of the website or source")
     link: str = Field(description="URL to the source")
+    description: str = Field(description="Description of the book if available")
 parser = JsonOutputParser(pydantic_object=BookItem)
 
 prompt =""

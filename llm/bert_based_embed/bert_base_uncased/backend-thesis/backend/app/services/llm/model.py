@@ -4,11 +4,11 @@ from typing import Any
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_deepseek import ChatDeepSeek
 
-from langchain_google_community import GoogleSearchAPIWrapper
 from pydantic import BaseModel, Field
 from app.core.config import settings
 from langchain_core.tools import Tool, tool
 from app.services.advanced_search_service import get_advanced_search_service
+from app.services.llm.utils.search import GoogleSearchAPIWrapper
 search_service = get_advanced_search_service()
 search = GoogleSearchAPIWrapper()
 
@@ -46,7 +46,7 @@ def hybrid_search_books(semantic_query: str=None, filters: BookFilters=None, sor
     
 
 def search_books(query: str):
-    res=search.run(query=query)
+    res=asyncio.run(search.results_with_scraping(query=query, num_results=4))
     return res
 tools = [
     Tool(
