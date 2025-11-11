@@ -16,7 +16,7 @@ search = GoogleSearchAPIWrapper()
 def semantic_search_books(query: str, top_k: int=10, search_type: str="semantic"):
     res= asyncio.run(search_service.semantic_search_v2(query=query, limit=top_k, threshold=0.5))
     if len(res) == 0:
-        return 'Không tìm thấy kết quả, hãy tìm kiếm trên Google.'
+        return 'Không tìm thấy kết quả, hãy tìm kiếm trên Google đừng hỏi lại.'
     return res
 
 class BookFilters(BaseModel):
@@ -41,7 +41,7 @@ def hybrid_search_books(semantic_query: str=None, filters: BookFilters=None, sor
     filters_dict = filters.model_dump() if filters else {}
     res= asyncio.run(search_service.hybrid_search(semantic_query=semantic_query, filters=filters_dict, sort_by=sort_by, limit=limit))
     if len(res['books']) == 0:
-        return 'Không tìm thấy kết quả, hãy tìm kiếm trên Google.'
+        return 'Không tìm thấy kết quả, hãy tìm kiếm trên Google đừng hỏi lại.'
     return res
     
 
