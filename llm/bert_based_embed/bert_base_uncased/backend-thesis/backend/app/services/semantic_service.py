@@ -12,7 +12,8 @@ if parent_dir not in sys.path:
 
 # Placeholder for embedding model
 embedding_model = None
-
+os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
 def get_embedding_model():
     """
     Get or initialize embedding model.
@@ -22,7 +23,7 @@ def get_embedding_model():
     if embedding_model is None:
         try:
             from sentence_transformers import SentenceTransformer
-            embedding_model = SentenceTransformer(settings.BERT_MODEL_NAME)
+            embedding_model = SentenceTransformer(settings.BERT_MODEL_NAME,device="cpu")
             print(f"✅ BERT model loaded successfully: {settings.BERT_MODEL_NAME}")
         except Exception as e:
             print(f"❌ Error loading BERT model: {e}")
