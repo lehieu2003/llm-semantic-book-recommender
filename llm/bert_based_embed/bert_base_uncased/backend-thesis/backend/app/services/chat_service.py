@@ -164,7 +164,7 @@ class ChatService:
                 # Get messages
                 cur.execute(
                     """
-                    SELECT message_id, message_type AS role, message_content AS content, intent_data AS metadata, created_at
+                    SELECT message_id, message_type AS role, message_content AS content, books_data AS metadata, created_at
                     FROM chat_messages_bert_base
                     WHERE session_id = %s
                     ORDER BY created_at ASC
@@ -183,20 +183,6 @@ class ChatService:
                         "metadata": message[3],
                         "created_at": message[4]
                     }
-
-                    # If the message is from assistant and has metadata
-                    if message[1] == "assistant" and message[3]:
-                        # Add context information to make it consistent with the chat_with_rag response
-                        context = {
-                            "books_used": message[3].get("context_books", []),
-                            "search_query": message[3].get("search_query"),
-                            "fallback_used": message[3].get("fallback_used", False),
-                            "sources": message[3].get("sources", []),
-                            "max_local_similarity": message[3].get("max_local_similarity", 0),
-                            "rag_enabled": True
-                        }
-                        message_data["context"] = context
-
                     messages.append(message_data)
 
                 return {
