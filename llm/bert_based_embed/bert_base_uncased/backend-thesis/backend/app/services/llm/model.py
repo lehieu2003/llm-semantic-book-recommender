@@ -10,7 +10,10 @@ from langchain_core.tools import Tool, tool
 from app.services.advanced_search_service import get_advanced_search_service
 from app.services.llm.utils.search import GoogleSearchAPIWrapper
 search_service = get_advanced_search_service()
-search = GoogleSearchAPIWrapper()
+search = GoogleSearchAPIWrapper(
+    google_api_key=settings.GOOGLE_API_KEY,
+    google_cse_id=settings.GOOGLE_CSE_ID,
+)
 
 
 def semantic_search_books(query: str, top_k: int=10, search_type: str="semantic"):
@@ -95,4 +98,3 @@ llm = ChatGoogleGenerativeAI(
 )
 
 llm_with_tools = llm.bind_tools(tools)
-

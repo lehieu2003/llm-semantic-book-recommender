@@ -15,6 +15,7 @@ def generate_res(state: RAGState):
         messages = state['history'] + [messages[-1]]
     else:
         messages = state['history']
+    print(f"🔍 DEBUG - Generating response with messages: {len(messages)}")
 
     response = llm_with_tools.invoke(
         [
