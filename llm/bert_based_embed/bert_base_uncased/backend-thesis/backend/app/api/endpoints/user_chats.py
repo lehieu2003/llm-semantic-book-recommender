@@ -959,34 +959,3 @@ async def get_conversation_presence(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get presence: {str(e)}")
-
-@router.get("/realtime/test")
-async def test_realtime_connection():
-    """Test Supabase Realtime connection"""
-    try:
-        if supabase_realtime.supabase:
-            return {"status": "connected", "message": "Supabase Realtime is ready"}
-        else:
-            return {"status": "disconnected", "message": "Supabase Realtime not initialized"}
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
-
-
-@router.get("/ws/info")
-async def get_websocket_info():
-    """Get WebSocket connection information"""
-    try:
-        active_connections = {}
-        for conv_id, users in manager.active_connections.items():
-            active_connections[str(conv_id)] = {
-                "user_count": len(users),
-                "users": [str(uid) for uid in users.keys()]
-            }
-        
-        return {
-            "active_conversations": len(manager.active_connections),
-            "total_connections": sum(len(users) for users in manager.active_connections.values()),
-            "conversations": active_connections
-        }
-    except Exception as e:
-        return {"error": str(e)}
