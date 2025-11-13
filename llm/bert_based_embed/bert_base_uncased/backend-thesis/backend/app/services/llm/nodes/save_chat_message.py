@@ -10,6 +10,8 @@ def save_chat_message(state: RAGState):
     session_id = state['session_id']
     content = state['input']
     metadata = None
+    books = state['books']
+    print(f"🔍 DEBUG - Books: {len(books)}")
     if not conn:
         return {}  # continue flow
 
@@ -19,12 +21,13 @@ def save_chat_message(state: RAGState):
 
             cur.execute(
                 """
-                INSERT INTO chat_messages_bert_base (session_id, message_type, message_content, intent_data)
-                VALUES (%s, %s, %s, %s)
+                INSERT INTO chat_messages_bert_base (session_id, message_type, message_content, intent_data,books_data)
+                VALUES (%s, %s, %s, %s, %s)
                 RETURNING message_id, created_at
                 """,
                 (session_id, message_type, content,
-                 json.dumps(metadata) if metadata else None)
+                 json.dumps(metadata) if metadata else None,
+                 json.dumps(books) if books else None)
             )
 
             message = cur.fetchone()

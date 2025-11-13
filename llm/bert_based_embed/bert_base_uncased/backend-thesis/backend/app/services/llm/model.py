@@ -45,7 +45,7 @@ def hybrid_search_books(semantic_query: str=None, filters: BookFilters=None, sor
     res= asyncio.run(search_service.hybrid_search(semantic_query=semantic_query, filters=filters_dict, sort_by=sort_by, limit=limit))
     if len(res['books']) == 0:
         return 'Không tìm thấy kết quả, hãy tìm kiếm trên Google đừng hỏi lại.'
-    return res
+    return res['books']
     
 
 def search_books(query: str):

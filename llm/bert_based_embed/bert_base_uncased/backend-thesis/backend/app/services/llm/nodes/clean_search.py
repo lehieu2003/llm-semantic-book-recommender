@@ -21,8 +21,11 @@ prompt_template = ChatPromptTemplate.from_template(prompt)
 # add after tool_node
 chain = prompt_template | llm | parser
 def clean_search(state: RAGState):
+    messages = state['messages']
+    last_message = messages[-1]
+    if last_message.name != "google_search":
+        return {} # if the last message is not google_search, return empty
     print(f"🔍 DEBUG - Clean search called")
-    last_message = state['messages'][-1]
 
     content = last_message.content
     result = chain.invoke({
@@ -33,9 +36,3 @@ def clean_search(state: RAGState):
     return {
         "messages": [last_message]
     }
-def check_if_google_search(state: RAGState)->str:
-    messages = state['messages']
-    tool_call = messages[-1].name 
-    if tool_call == "google_search":
-        return "clean_the_search_result"
-    return "continue"

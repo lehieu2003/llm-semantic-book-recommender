@@ -1,9 +1,9 @@
 from dotenv import load_dotenv
 from app.services.llm.nodes.detect_cache import check_cache_hit, detect_cache
 from app.services.llm.nodes.save_input import save_assistant_response, save_user_input
+from app.services.llm.nodes.extract_book import extract_book
 load_dotenv() 
 from app.services.llm.nodes.clean_search import clean_search
-from app.services.llm.nodes.clean_search import check_if_google_search
 from app.services.llm.nodes.guard import check_continue_after_guard, guard_node
 from app.services.llm.nodes.retrieval_history import retrieval_history
 from app.services.llm.nodes.tool_exec import tool_node
@@ -24,6 +24,7 @@ workflow.add_node("clean_search", clean_search)
 workflow.add_node("save_user_input", save_user_input)
 workflow.add_node("save_assistant_response", save_assistant_response)
 workflow.add_node("detect_cache", detect_cache)
+workflow.add_node("extract_book", extract_book)
 
 
 workflow.set_entry_point("save_user_input")
@@ -37,10 +38,7 @@ workflow.add_conditional_edges(
         "end": "save_assistant_response",
     }
 )
-workflow.add_conditional_edges("run_tool", check_if_google_search, {
-    "clean_the_search_result": "clean_search",
-    "continue": "generate_res",
-})
+
 workflow.add_conditional_edges("guard", check_continue_after_guard, {
     "continue": "detect_cache",
     "end": "save_assistant_response",
@@ -52,10 +50,11 @@ workflow.add_conditional_edges("detect_cache", check_cache_hit, {
 })
 
 workflow.add_edge("retrieval_history", "generate_res")
-workflow.add_edge("clean_search", "generate_res")
 workflow.add_edge("save_user_input", "guard")
 workflow.add_edge("save_assistant_response", END)
-
+workflow.add_edge("clean_search", "extract_book")
+workflow.add_edge("extract_book", "generate_res")
+workflow.add_edge("run_tool", "clean_search")
 agent = workflow.compile()
 
 

@@ -1055,11 +1055,13 @@ class ChatService:
             "user_id": user_id,
             "messages": [],
             "history": [],
+            "books": [],
         }
         result = agent.invoke(state)
         return {
             "success": False if result["error_message"] or result["is_dangerous_input"] else True,
             "user_message": user_message,
+            "books": result["books"],
             "bot_message": result["output"],
             "context": {
                 "confirmation_handled": True,
