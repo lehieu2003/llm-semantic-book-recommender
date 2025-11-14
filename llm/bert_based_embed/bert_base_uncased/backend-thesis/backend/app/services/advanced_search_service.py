@@ -541,63 +541,98 @@ class AdvancedSearchService:
             return {"success": False, "error": str(e)}
         finally:
             conn.close()
-    async def semantic_search_v2(
-    self,
-    query: str,
-    limit: int = 10,
-    threshold: float = 0.5,
-    category_filter: Optional[str] = None
-) -> List[Dict[str, Any]]:
-        conn = self.get_db_conn()
-        if not conn:
-            return []
+            
+    async def semantic_search_by_embedding(
+        self, 
+        embedding: List[float], 
+        limit: int = 10, 
+        threshold: float = 0.5
+    ) -> List[Dict[str, Any]]:
+        """
+        Direct semantic search using pre-generated embeddings.
+        Useful for chat-based recommendations where we already have embeddings.
 
+        Args:
+            embedding: Pre-generated embedding vector
+            limit: Maximum number of results
+            threshold: Minimum similarity threshold (0-1)
+            
+        Returns:
+            List of books with similarity scores
+        """
         try:
-            query_embedding = await self.embedding_service.get_embedding(query)
-            if not query_embedding:
-                logger.warning("❌ Failed to generate query embedding")
+            if not embedding:
+                logger.error("No embedding provided for search")
                 return []
 
-            # Convert list -> pgvector literal
-            query_vector = f"[{','.join(str(x) for x in query_embedding)}]"
-
-            with conn.cursor() as cur:
-                sql = """
-                    SELECT b.isbn13, b.title, b.authors, b.description, b.thumbnail,
-                        b.average_rating, b.ratings_count, b.published_year, b.categories,
-                        1 - (be.embedding <=> %s::vector) AS similarity_score
-                    FROM books b
-                    JOIN book_embeddings_bert_base be ON b.isbn13 = be.book_isbn13
-                    WHERE be.chunk_sequence = 0
-                    ORDER BY be.embedding <=> %s::vector
-                    LIMIT %s
-                """
-                params = [query_vector, query_vector, limit]
-                cur.execute(sql, params)
-                rows = cur.fetchall()
-
-                results = []
-                for row in rows:
-                    isbn13, title, authors, description, thumbnail, avg_rating, ratings_count, pub_year, categories, similarity = row
-                    if similarity >= threshold:
-                        results.append({
-                            "isbn13": isbn13,
-                            "title": title,
-                            "authors": authors,
-                            "description": description or "Không có mô tả",
-                            "thumbnail": thumbnail,
-                            "average_rating": float(avg_rating) if avg_rating else 0.0,
-                            "ratings_count": ratings_count or 0,
-                            "published_year": pub_year,
-                            "categories": categories,
-                            "similarity_score": float(similarity),
-                            "search_type": "semantic_pgvector"
-                        })
-
-                return results
-
+            # Convert embedding to format suitable for database query
+            embedding_str = '[' + ','.join(map(str, embedding)) + ']'
+            
+            # Use pgvector for similarity search
+            semantic_query = f"""
+                SELECT 
+                    b.isbn13,
+                    b.title,
+                    b.title_and_subtitle,
+                    b.authors,
+                    b.categories,
+                    b.simple_categories,
+                    b.thumbnail,
+                    b.description,
+                    b.tagged_description,
+                    b.published_year,
+                    b.average_rating,
+                    b.num_pages,
+                    b.ratings_count,
+                    1 - (e.embedding <=> %s::vector) as similarity_score
+                FROM books b
+                JOIN book_embeddings_v2 e ON b.isbn13 = e.isbn13
+                WHERE (1 - (e.embedding <=> %s::vector)) >= %s
+                ORDER BY similarity_score DESC
+                LIMIT %s
+            """
+            
+            conn = self.get_db_conn()
+            if not conn:
+                return []
+                
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(semantic_query, (embedding_str, embedding_str, threshold, limit))
+                    results = cur.fetchall()
+                    
+                    books = []
+                    for row in results:
+                        book = {
+                            "isbn13": row[0],
+                            "title": row[1],
+                            "title_and_subtitle": row[2],
+                            "authors": row[3],
+                            "categories": row[4],
+                            "simple_categories": row[5],
+                            "thumbnail": row[6],
+                            "description": row[7],
+                            "tagged_description": row[8],
+                            "published_year": row[9],
+                            "average_rating": float(row[10]) if row[10] and str(row[10]).replace('.', '').isdigit() else None,
+                            "num_pages": int(row[11]) if row[11] and str(row[11]).isdigit() else None,
+                            "ratings_count": int(row[12]) if row[12] and str(row[12]).isdigit() else None,
+                            "similarity_score": float(row[13]),
+                            "search_method": "semantic_embedding"
+                        }
+                        books.append(book)
+                        
+                    logger.info(f"✅ Embedding-based search found {len(books)} results")
+                    return books
+                    
+            except Exception as e:
+                logger.error(f"Database query error in semantic_search_by_embedding: {e}")
+                return []
+            finally:
+                conn.close()
+                
         except Exception as e:
-            logger.error(f"❌ Error in semantic_search_v2: {e}")
+            logger.error(f"Error in semantic_search_by_embedding: {e}")
             return []
         finally:
             conn.close()
@@ -664,6 +699,8 @@ class AdvancedSearchService:
             return []
         finally:
             conn.close()
+
+
 # Global instance
 advanced_search_service = AdvancedSearchService()
 

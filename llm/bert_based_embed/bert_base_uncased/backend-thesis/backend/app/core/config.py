@@ -7,6 +7,7 @@ dotenv.load_dotenv()
 
 API_KEY = os.getenv("API_KEY")
 SEARCH_ENGINE_ID = os.getenv("SEARCH_ENGINE_ID")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
 
 class Settings(BaseSettings):
@@ -71,6 +72,8 @@ class Settings(BaseSettings):
     # Google search API settings
     GOOGLE_API_KEY: Optional[str] = API_KEY
     GOOGLE_CSE_ID: Optional[str] = SEARCH_ENGINE_ID
+    
+    GROQ_API_KEY: Optional[str] = GROQ_API_KEY 
     
     # Embedding cache settings
     EMBEDDING_CACHE_SIZE: int = 1000
