@@ -16,6 +16,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from app.services.llm.main import agent
+from app.services.chat_based_recommendation_service import get_chat_based_recommendation_service
 
 logger = logging.getLogger(__name__)
 
@@ -401,9 +402,119 @@ class ChatService:
                 "confirmation_handled": True,
                 "rag_enabled": use_rag,
                 "reason": result["error_message"] or result["is_dangerous_input"],
-                "blocked_system_query": result["is_dangerous_input"],
             }
         }
+
+    async def process_chat_based_recommendation_request(
+        self,
+        session_id: str,
+        user_id: str,
+        days_back: int = 30,
+        limit: int = 10
+    ) -> Dict[str, Any]:
+        """
+        Process chat-based recommendation request for integration with chat interface
+        
+        Args:
+            session_id: Current chat session ID
+            user_id: User requesting recommendations 
+            days_back: Days of chat history to analyze
+            limit: Number of recommendations to return
+            
+        Returns:
+            Dict containing recommendations and chat response
+        """
+        logger.info(f"💬 Processing chat-based recommendation request for user: {user_id}")
+        
+        try:
+            # Get chat-based recommendation service
+            chat_rec_service = get_chat_based_recommendation_service()
+            
+            # Get recommendations based on chat history
+            result = await chat_rec_service.get_chat_based_recommendations(
+                user_id=user_id,
+                conversation_id=None,  # Analyze all conversations
+                days_back=days_back,
+                limit=limit
+            )
+            
+            if result.get("success"):
+                recommendations = result.get("recommendations", [])
+                metadata = result.get("metadata", {})
+                
+                # Generate a conversational response about the recommendations
+                if recommendations:
+                    response_text = self._generate_recommendation_response(
+                        recommendations, 
+                        metadata.get("analyzed_shares", 0),
+                        metadata.get("conversation_summary", "")
+                    )
+                else:
+                    response_text = "I haven't found any book sharing patterns in your recent conversations to base recommendations on. Try sharing some books in your chats first, and I'll learn your preferences!"
+                
+                return {
+                    "success": True,
+                    "user_message": f"Get book recommendations based on my chat history (last {days_back} days)",
+                    "books": recommendations,
+                    "bot_message": response_text,
+                    "context": {
+                        "recommendation_type": "chat_based",
+                        "analyzed_shares": metadata.get("analyzed_shares", 0),
+                        "days_analyzed": days_back,
+                        "method": "conversation_analysis"
+                    }
+                }
+            else:
+                error_message = result.get("error", "Unable to generate chat-based recommendations")
+                return {
+                    "success": False,
+                    "user_message": f"Get book recommendations based on my chat history",
+                    "books": [],
+                    "bot_message": f"I couldn't analyze your chat history for recommendations: {error_message}",
+                    "context": {"error": error_message}
+                }
+                
+        except Exception as e:
+            logger.error(f"❌ Error in chat-based recommendation request: {e}")
+            return {
+                "success": False,
+                "user_message": "Get chat-based book recommendations", 
+                "books": [],
+                "bot_message": "I encountered an error while analyzing your chat history. Please try again later.",
+                "context": {"error": str(e)}
+            }
+
+    def _generate_recommendation_response(
+        self, 
+        recommendations: List[Dict], 
+        analyzed_shares: int,
+        conversation_summary: str
+    ) -> str:
+        """Generate a conversational response about chat-based recommendations"""
+        
+        if not recommendations:
+            return "I couldn't find any book recommendations based on your chat patterns."
+        
+        response = f"Based on your book sharing patterns in conversations (I analyzed {analyzed_shares} shared books), here are {len(recommendations)} personalized recommendations:\n\n"
+        
+        for i, book in enumerate(recommendations[:5], 1):  # Show top 5 in text
+            title = book.get("title", "Unknown Title")
+            authors = book.get("authors", "Unknown Author")
+            confidence = book.get("similarity_score", 0)
+            
+            response += f"{i}. **{title}** by {authors}"
+            if confidence > 0.7:
+                response += " (Strong match)"
+            elif confidence > 0.5:
+                response += " (Good match)"
+            response += "\n"
+        
+        if len(recommendations) > 5:
+            response += f"\n...and {len(recommendations) - 5} more recommendations based on your conversation patterns!"
+        
+        response += f"\n\nThese suggestions are based on the themes, genres, and preferences I noticed in your book discussions. Would you like me to explain why I recommended any specific book?"
+        
+        return response
 
 # Dependency to inject the ChatService
 def get_chat_service():
