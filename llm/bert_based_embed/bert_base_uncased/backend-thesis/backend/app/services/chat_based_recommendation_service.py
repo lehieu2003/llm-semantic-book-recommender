@@ -123,7 +123,7 @@ class ChatBasedRecommendationService:
                 "success": True,
                 "recommendations": recommendations,
                 "metadata": {
-                    "conversation_summary": conversation_summary[:200] + "..." if len(conversation_summary) > 200 else conversation_summary,
+                    "conversation_summary": conversation_summary,
                     "analyzed_shares": len(conversation_data),
                     "conversation_id": conversation_id,
                     "context_messages": len(context_messages),

@@ -322,28 +322,6 @@ async def get_popular_books(
         similar_books=recommendation_items
     )
 
-@router.post("/rating/{isbn13}")
-async def add_book_rating(
-    isbn13: str = Path(..., description="The ISBN13 of the book to rate"),
-    rating: float = Query(..., ge=1, le=5, description="Rating value (1-5)"),
-    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
-    current_user: User = Depends(get_current_user)
-):
-    """
-    Add or update a user's rating for a book.
-    """
-    success = await collaborative_service.add_user_rating(
-        user_id=str(current_user['user_id']),
-        isbn13=isbn13,
-        rating=rating,
-        source="explicit"
-    )
-    
-    if not success:
-        raise HTTPException(status_code=400, detail="Failed to add rating")
-    
-    return {"message": "Rating added successfully"}
-
 @router.get("/debug/rating-matrix")
 async def get_rating_matrix(
     max_users: int = Query(10, ge=1, le=50, description="Maximum number of users to include"),

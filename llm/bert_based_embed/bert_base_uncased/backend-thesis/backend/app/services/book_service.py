@@ -783,58 +783,6 @@ class BookService:
         # In the future, this can be enhanced with user behavior analysis
         return await self.get_trending_books(page=1, limit=limit, sort_by="rating")
 
-    async def quick_search(self, query: str, limit: int = 20) -> Dict[str, Any]:
-        """Quick search for books by title, authors, or description."""
-        conn = self.get_db_conn()
-        if not conn:
-            return {"success": False, "error": "Database connection failed"}
-        
-        try:
-            with conn.cursor() as cur:
-                # Search in title, authors, and description
-                cur.execute("""
-                    SELECT isbn13, title, authors, description, thumbnail, 
-                           average_rating, ratings_count, num_pages, published_year
-                    FROM books 
-                    WHERE (LOWER(title) LIKE LOWER(%s) 
-                           OR LOWER(authors) LIKE LOWER(%s) 
-                           OR LOWER(description) LIKE LOWER(%s))
-                    ORDER BY 
-                        CASE WHEN LOWER(title) LIKE LOWER(%s) THEN 1 ELSE 2 END,
-                        average_rating DESC NULLS LAST,
-                        ratings_count DESC NULLS LAST
-                    LIMIT %s
-                """, (f'%{query}%', f'%{query}%', f'%{query}%', f'%{query}%', limit))
-                
-                books_data = cur.fetchall()
-                books = []
-                
-                for book in books_data:
-                    books.append({
-                        'isbn13': book[0],
-                        'title': book[1],
-                        'authors': book[2],
-                        'description': book[3],
-                        'image_url': book[4],
-                        'average_rating': float(book[5]) if book[5] else 0.0,
-                        'ratings_count': book[6] or 0,
-                        'num_pages': book[7],
-                        'published_year': book[8]
-                    })
-                
-                return {
-                    "success": True,
-                    "books": books,
-                    "total_results": len(books)
-                }
-        
-        except Exception as e:
-            return {"success": False, "error": f"Search failed: {str(e)}"}
-        finally:
-            if conn:
-                conn.close()
-
-
 # Dependency to inject the BookService
 def get_book_service():
     """
