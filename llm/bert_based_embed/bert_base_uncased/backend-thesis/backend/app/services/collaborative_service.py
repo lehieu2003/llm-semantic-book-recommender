@@ -150,41 +150,6 @@ class CollaborativeFilteringService:
             logger.error(f"Error getting user-based recommendations: {str(e)}")
             return []
     
-    async def add_user_rating(self, user_id: str, isbn13: str, rating: float, source: str = "explicit") -> bool:
-        """
-        Add a user rating for a book.
-        
-        Args:
-            user_id: The ID of the user
-            isbn13: The ISBN13 of the book
-            rating: Rating value (1-5)
-            source: Source of the rating (explicit, implicit_bookshelf, implicit_favorite)
-            
-        Returns:
-            True if successful, False otherwise
-        """
-        try:
-            async with get_db_connection() as conn:
-                async with conn.cursor() as cur:
-                    # Set weight based on source
-                    weight = 2.0 if source == "explicit" else 1.0
-                    
-                    # Insert or update rating
-                    query = """
-                        INSERT INTO ratings (user_id, isbn13, rating, rating_source, weight, created_at, updated_at)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s)
-                        ON CONFLICT (user_id, isbn13, rating_source) DO UPDATE SET
-                            rating = EXCLUDED.rating,
-                            weight = EXCLUDED.weight,
-                            updated_at = EXCLUDED.updated_at
-                    """
-                    
-                    await cur.execute(query, (user_id, isbn13, rating, source, weight, datetime.now()))
-            return True
-        except Exception as e:
-            logger.error(f"Error adding user rating: {str(e)}")
-            return False
-    
     async def get_popular_books(self, limit: int = 10) -> List[Dict[str, Any]]:
         """
         Get popular books based on ratings.
