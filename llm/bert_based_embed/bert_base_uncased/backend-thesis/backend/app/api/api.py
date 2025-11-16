@@ -11,7 +11,6 @@ from app.api.endpoints.ratings import router as ratings_router
 from app.api.endpoints.admin import router as admin_router
 from app.api.endpoints.admin_books import router as admin_books_router
 from app.api.endpoints.home import router as home_router
-from app.api.endpoints.search import router as search_router
 from app.api.endpoints.advanced_recommendations import router as advanced_recommendations_router
 from app.api.endpoints.user_chats import router as user_chats_router
 from app.api.endpoints.chat_based_recommendations import router as chat_based_recommendations_router
@@ -32,7 +31,6 @@ api_router.include_router(ratings_router, prefix="/ratings", tags=["ratings"])
 
 # Home and Search routes
 api_router.include_router(home_router, prefix="/home", tags=["home"])
-api_router.include_router(search_router, prefix="/search", tags=["search"])
 
 # User Chat Community routes
 api_router.include_router(user_chats_router, prefix="/community", tags=["community"])
