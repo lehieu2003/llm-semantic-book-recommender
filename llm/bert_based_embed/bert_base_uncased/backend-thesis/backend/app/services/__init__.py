@@ -7,7 +7,6 @@ sources, and implementation of business rules.
 """
 
 from .book_service import BookService, get_book_service
-from .recommendation_service import RecommendationService, get_recommendation_service
 from .bookshelf_service import BookshelfService, get_bookshelf_service
 from .chat_service import ChatService, get_chat_service
 from .favorite_service import FavoriteService, get_favorite_service
@@ -19,8 +18,6 @@ from .advanced_search_service import AdvancedSearchService, get_advanced_search_
 __all__ = [
     "BookService", 
     "get_book_service",
-    "RecommendationService", 
-    "get_recommendation_service",
     "BookshelfService",
     "get_bookshelf_service",
     "ChatService",
