@@ -47,19 +47,3 @@ async def get_top_rated(
         raise HTTPException(status_code=500, detail=result.get("error", "Failed to get top rated books"))
     
     return result
-
-@router.get("/personalized", response_model=Dict)
-async def get_personalized_recommendations(
-    user_id: Optional[str] = Query(None, description="User ID for personalization"),
-    limit: int = Query(12, ge=1, le=50, description="Number of books to return"),
-    book_service: BookService = Depends(get_book_service)
-):
-    """
-    Get personalized recommendations for home page.
-    """
-    result = await book_service.get_personalized_recommendations(user_id=user_id, limit=limit)
-    
-    if not result.get("success"):
-        raise HTTPException(status_code=500, detail=result.get("error", "Failed to get personalized recommendations"))
-    
-    return result

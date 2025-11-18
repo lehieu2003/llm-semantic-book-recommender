@@ -777,12 +777,6 @@ class BookService:
             if conn:
                 conn.close()
 
-    async def get_personalized_recommendations(self, user_id: Optional[str] = None, limit: int = 12) -> Dict[str, Any]:
-        """Get personalized recommendations for home page."""
-        # For now, return trending books as fallback (note)
-        # In the future, this can be enhanced with user behavior analysis
-        return await self.get_trending_books(page=1, limit=limit, sort_by="rating")
-
 # Dependency to inject the BookService
 def get_book_service():
     """

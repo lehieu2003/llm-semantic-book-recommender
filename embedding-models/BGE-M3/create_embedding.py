@@ -74,7 +74,7 @@ print("💾 Đang insert vào DB...")
 execute_values(
     cur,
     """
-    INSERT INTO public.book_embeddings_v2 (isbn13, embedding)
+    INSERT INTO public.book_embeddings (isbn13, embedding)
     VALUES %s
     ON CONFLICT (isbn13) DO UPDATE SET embedding = EXCLUDED.embedding;
     """,
