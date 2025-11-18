@@ -84,7 +84,7 @@ class AdvancedSearchService:
                 b.*,
                 1 - (e.embedding <=> %s::vector) as similarity_score
             FROM books b
-            JOIN book_embeddings_v2 e ON b.isbn13 = e.isbn13
+            JOIN book_embeddings e ON b.isbn13 = e.isbn13
             WHERE 1=1
             """
             
@@ -586,7 +586,7 @@ class AdvancedSearchService:
                     b.ratings_count,
                     1 - (e.embedding <=> %s::vector) as similarity_score
                 FROM books b
-                JOIN book_embeddings_v2 e ON b.isbn13 = e.isbn13
+                JOIN book_embeddings e ON b.isbn13 = e.isbn13
                 WHERE (1 - (e.embedding <=> %s::vector)) >= %s
                 ORDER BY similarity_score DESC
                 LIMIT %s
@@ -666,7 +666,7 @@ class AdvancedSearchService:
                         b.average_rating, b.ratings_count, b.published_year, b.categories,
                         1 - (be.embedding <=> %s::vector) AS similarity_score
                     FROM books b
-                    JOIN book_embeddings_v2 be ON b.isbn13 = be.isbn13
+                    JOIN book_embeddings be ON b.isbn13 = be.isbn13
                     ORDER BY be.embedding <=> %s::vector
                     LIMIT %s
                 """

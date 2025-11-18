@@ -195,7 +195,7 @@ class ContentBasedFilteringService:
                 query = """
                     SELECT b.isbn13, b.embedding
                     FROM favorites f
-                    JOIN book_embeddings_v2 b ON f.isbn13 = b.isbn13
+                    JOIN book_embeddings b ON f.isbn13 = b.isbn13
                     WHERE f.user_id = %s
                     ORDER BY f.updated_at DESC
                 """
@@ -214,7 +214,7 @@ class ContentBasedFilteringService:
                    SELECT b.isbn13, b.title, b.authors, b.thumbnail, b.categories,
                           1 - (be.embedding <=> %s::vector) AS score,
                           b.average_rating
-                    FROM book_embeddings_v2 be
+                    FROM book_embeddings be
                     JOIN books b ON be.isbn13 = b.isbn13
                     ORDER BY be.embedding <=> %s::vector
                     LIMIT %s
