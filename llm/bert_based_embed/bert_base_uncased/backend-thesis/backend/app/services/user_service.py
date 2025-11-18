@@ -42,10 +42,6 @@ def detect_client_type(redirect_uri: Optional[str] = None) -> tuple[str, str, st
         Tuple of (client_type, client_id, default_redirect_uri) where client_type is 'android' or 'web'
     """
     if redirect_uri and (
-        # redirect_uri.startswith("smartbookapp://") or 
-        # redirect_uri.startswith("com.bookapp://") or 
-        # redirect_uri.startswith("android:") or
-        # "android" in redirect_uri.lower() or
         redirect_uri == GOOGLE_REDIRECT_URI_ANDROID
     ):
         # Mobile/Android client

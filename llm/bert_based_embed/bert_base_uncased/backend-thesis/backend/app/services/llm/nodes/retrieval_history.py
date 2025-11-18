@@ -17,7 +17,7 @@ def retrieval_history(state: RAGState):
         cur.execute(
             """
                     SELECT message_type AS role, message_content AS content, created_at
-                    FROM chat_messages_bert_base
+                    FROM chat_messages_rag
                     WHERE session_id = %s
                     ORDER BY created_at ASC
                     """,

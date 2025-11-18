@@ -439,12 +439,12 @@ async def _check_similar_queries(self, session_id: str, user_message: str,
                     # Get the last bot message to see if it contains a question
                     cur.execute("""
                         SELECT message_content, intent_data
-                        FROM chat_messages_bert_base
+                        FROM chat_messages_rag
                         WHERE session_id = %s
                           AND message_type = 'assistant'
                           AND created_at = (
                             SELECT MAX(created_at)
-                            FROM chat_messages_bert_base
+                            FROM chat_messages_rag
                             WHERE session_id = %s
                               AND message_type = 'assistant'
                           )
@@ -476,13 +476,13 @@ async def _check_similar_queries(self, session_id: str, user_message: str,
                         m2.message_content as bot_response,
                         m2.intent_data,
                         m1.created_at
-                    FROM chat_messages_bert_base m1
-                    LEFT JOIN chat_messages_bert_base m2 ON m1.session_id = m2.session_id 
+                    FROM chat_messages_rag m1
+                    LEFT JOIN chat_messages_rag m2 ON m1.session_id = m2.session_id 
                         AND m2.created_at > m1.created_at 
                         AND m2.message_type = 'assistant'
                         AND m2.created_at = (
                             SELECT MIN(created_at) 
-                            FROM chat_messages_bert_base 
+                            FROM chat_messages_rag 
                             WHERE session_id = m1.session_id 
                             AND message_type = 'assistant' 
                             AND created_at > m1.created_at
@@ -676,7 +676,7 @@ async def _generate_bot_response(self, session_id: str, override_last_user_messa
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT user_id FROM chat_sessions_bert_base
+                    SELECT user_id FROM chat_sessions_rag
                     WHERE session_id = %s
                     """,
                     (session_id,)
@@ -691,7 +691,7 @@ async def _generate_bot_response(self, session_id: str, override_last_user_messa
                 cur.execute(
                     """
                     SELECT message_type AS role, message_content AS content, created_at
-                    FROM chat_messages_bert_base
+                    FROM chat_messages_rag
                     WHERE session_id = %s
                     ORDER BY created_at ASC
                     """,

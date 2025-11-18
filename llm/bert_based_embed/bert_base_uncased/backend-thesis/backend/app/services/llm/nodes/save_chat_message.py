@@ -21,7 +21,7 @@ def save_chat_message(state: RAGState):
 
             cur.execute(
                 """
-                INSERT INTO chat_messages_bert_base (session_id, message_type, message_content, intent_data,books_data)
+                INSERT INTO chat_messages_rag (session_id, message_type, message_content, intent_data,books_data)
                 VALUES (%s, %s, %s, %s, %s)
                 RETURNING message_id, created_at
                 """,
@@ -35,7 +35,7 @@ def save_chat_message(state: RAGState):
             # Update session updated_at
             cur.execute(
                 """
-                UPDATE chat_sessions_bert_base
+                UPDATE chat_sessions_rag
                 SET updated_at = CURRENT_TIMESTAMP
                 WHERE session_id = %s
                 """,
