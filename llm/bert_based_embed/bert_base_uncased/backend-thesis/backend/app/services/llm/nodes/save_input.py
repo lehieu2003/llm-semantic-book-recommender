@@ -15,7 +15,7 @@ def save_user_input(state: RAGState):
     with conn.cursor() as cur:
         cur.execute(
             """
-            INSERT INTO chat_messages_bert_base (session_id, message_type, message_content, user_id)
+            INSERT INTO chat_messages_rag (session_id, message_type, message_content, user_id)
             VALUES (%s, %s, %s, %s)
             RETURNING message_id, created_at
             """,
@@ -39,7 +39,7 @@ def save_assistant_response(state: RAGState):
     with conn.cursor() as cur:
         cur.execute(
             """
-            INSERT INTO chat_messages_bert_base (session_id, message_type, message_content, user_id,books_data)
+            INSERT INTO chat_messages_rag (session_id, message_type, message_content, user_id,books_data)
             VALUES (%s, %s, %s, %s, %s)
             RETURNING message_id, created_at
             """,

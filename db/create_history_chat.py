@@ -36,7 +36,7 @@ def create_chat_history_tables():
     commands = (
         # Chat sessions table
         """
-        CREATE TABLE IF NOT EXISTS chat_sessions_bert_base (
+        CREATE TABLE IF NOT EXISTS chat_sessions_rag (
             session_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             title VARCHAR(255) NOT NULL DEFAULT 'New Chat',
             model_type VARCHAR(50) NOT NULL DEFAULT 'bert-base-uncased',
@@ -48,9 +48,9 @@ def create_chat_history_tables():
         """,
         # Chat messages table
         """
-        CREATE TABLE IF NOT EXISTS chat_messages_bert_base (
+        CREATE TABLE IF NOT EXISTS chat_messages_rag (
             message_id SERIAL PRIMARY KEY,
-            session_id UUID REFERENCES chat_sessions_bert_base(session_id) ON DELETE CASCADE,
+            session_id UUID REFERENCES chat_sessions_rag(session_id) ON DELETE CASCADE,
             message_type VARCHAR(10) NOT NULL CHECK (message_type IN ('user', 'bot')),
             message_content TEXT NOT NULL,
             search_type VARCHAR(20),
@@ -64,19 +64,19 @@ def create_chat_history_tables():
         # Index for faster queries
         """
         CREATE INDEX IF NOT EXISTS idx_chat_messages_session_id 
-        ON chat_messages_bert_base(session_id, created_at);
+        ON chat_messages_rag(session_id, created_at);
         """,
         """
         CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated_at 
-        ON chat_sessions_bert_base(updated_at DESC);
+        ON chat_sessions_rag(updated_at DESC);
         """,
         """
         CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_id 
-        ON chat_sessions_bert_base(user_id);
+        ON chat_sessions_rag(user_id);
         """,
         """
         CREATE INDEX IF NOT EXISTS idx_chat_messages_user_id 
-        ON chat_messages_bert_base(user_id);
+        ON chat_messages_rag(user_id);
         """
     )
     
@@ -102,82 +102,82 @@ def migrate_add_user_id_column():
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
-            # Check if user_id column exists in chat_sessions_bert_base and its data type
+            # Check if user_id column exists in chat_sessions_rag and its data type
             cur.execute("""
                 SELECT column_name, data_type 
                 FROM information_schema.columns 
-                WHERE table_name = 'chat_sessions_bert_base' AND column_name = 'user_id';
+                WHERE table_name = 'chat_sessions_rag' AND column_name = 'user_id';
             """)
             session_column = cur.fetchone()
             
             if not session_column:
                 # Add user_id column as UUID type
                 cur.execute("""
-                    ALTER TABLE chat_sessions_bert_base
+                    ALTER TABLE chat_sessions_rag
                     ADD COLUMN user_id UUID;
                 """)
-                print("✅ Added user_id UUID column to chat_sessions_bert_base table")
+                print("✅ Added user_id UUID column to chat_sessions_rag table")
             elif session_column[1] == 'character varying':
                 # Drop existing foreign key constraint if exists
                 cur.execute("""
-                    ALTER TABLE IF EXISTS chat_sessions_bert_base
+                    ALTER TABLE IF EXISTS chat_sessions_rag
                     DROP CONSTRAINT IF EXISTS fk_user_id_session;
                 """)
                 
                 # Change data type from VARCHAR to UUID
                 cur.execute("""
-                    ALTER TABLE chat_sessions_bert_base
+                    ALTER TABLE chat_sessions_rag
                     ALTER COLUMN user_id TYPE UUID USING user_id::UUID;
                 """)
-                print("✅ Updated user_id column to UUID type in chat_sessions_bert_base table")
+                print("✅ Updated user_id column to UUID type in chat_sessions_rag table")
             
-            # Add foreign key constraint for chat_sessions_bert_base
+            # Add foreign key constraint for chat_sessions_rag
             cur.execute("""
-                ALTER TABLE chat_sessions_bert_base
+                ALTER TABLE chat_sessions_rag
                 DROP CONSTRAINT IF EXISTS fk_user_id_session;
             """)
             cur.execute("""
-                ALTER TABLE chat_sessions_bert_base
+                ALTER TABLE chat_sessions_rag
                 ADD CONSTRAINT fk_user_id_session 
                 FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE;
             """)
             
-            # Check if user_id column exists in chat_messages_bert_base and its data type
+            # Check if user_id column exists in chat_messages_rag and its data type
             cur.execute("""
                 SELECT column_name, data_type 
                 FROM information_schema.columns 
-                WHERE table_name = 'chat_messages_bert_base' AND column_name = 'user_id';
+                WHERE table_name = 'chat_messages_rag' AND column_name = 'user_id';
             """)
             message_column = cur.fetchone()
             
             if not message_column:
                 # Add user_id column as UUID type
                 cur.execute("""
-                    ALTER TABLE chat_messages_bert_base
+                    ALTER TABLE chat_messages_rag
                     ADD COLUMN user_id UUID;
                 """)
-                print("✅ Added user_id UUID column to chat_messages_bert_base table")
+                print("✅ Added user_id UUID column to chat_messages_rag table")
             elif message_column[1] == 'character varying':
                 # Drop existing foreign key constraint if exists
                 cur.execute("""
-                    ALTER TABLE IF EXISTS chat_messages_bert_base
+                    ALTER TABLE IF EXISTS chat_messages_rag
                     DROP CONSTRAINT IF EXISTS fk_user_id_message;
                 """)
                 
                 # Change data type from VARCHAR to UUID
                 cur.execute("""
-                    ALTER TABLE chat_messages_bert_base
+                    ALTER TABLE chat_messages_rag
                     ALTER COLUMN user_id TYPE UUID USING user_id::UUID;
                 """)
-                print("✅ Updated user_id column to UUID type in chat_messages_bert_base table")
+                print("✅ Updated user_id column to UUID type in chat_messages_rag table")
             
-            # Add foreign key constraint for chat_messages_bert_base
+            # Add foreign key constraint for chat_messages_rag
             cur.execute("""
-                ALTER TABLE chat_messages_bert_base
+                ALTER TABLE chat_messages_rag
                 DROP CONSTRAINT IF EXISTS fk_user_id_message;
             """)
             cur.execute("""
-                ALTER TABLE chat_messages_bert_base
+                ALTER TABLE chat_messages_rag
                 ADD CONSTRAINT fk_user_id_message 
                 FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE;
             """)
@@ -185,12 +185,12 @@ def migrate_add_user_id_column():
             # Add indexes for better performance
             cur.execute("""
                 CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_id 
-                ON chat_sessions_bert_base(user_id);
+                ON chat_sessions_rag(user_id);
             """)
             
             cur.execute("""
                 CREATE INDEX IF NOT EXISTS idx_chat_messages_user_id 
-                ON chat_messages_bert_base(user_id);
+                ON chat_messages_rag(user_id);
             """)
             
             print("✅ Added foreign key constraints and indexes for user_id columns")
@@ -218,7 +218,7 @@ def create_chat_session(title="New Chat", user_id=None):
                 if isinstance(user_id, str):
                     cur.execute(
                         """
-                        INSERT INTO chat_sessions_bert_base (title, user_id) 
+                        INSERT INTO chat_sessions_rag (title, user_id) 
                         VALUES (%s, %s::UUID) 
                         RETURNING session_id;
                         """, 
@@ -227,7 +227,7 @@ def create_chat_session(title="New Chat", user_id=None):
                 else:
                     cur.execute(
                         """
-                        INSERT INTO chat_sessions_bert_base (title, user_id) 
+                        INSERT INTO chat_sessions_rag (title, user_id) 
                         VALUES (%s, %s) 
                         RETURNING session_id;
                         """, 
@@ -241,7 +241,7 @@ def create_chat_session(title="New Chat", user_id=None):
                 
                 cur.execute(
                     """
-                    INSERT INTO chat_sessions_bert_base (title, user_id) 
+                    INSERT INTO chat_sessions_rag (title, user_id) 
                     VALUES (%s, %s) 
                     RETURNING session_id;
                     """, 
@@ -275,8 +275,8 @@ def get_all_chat_sessions(user_id=None):
                         cs.created_at,
                         cs.updated_at,
                         COUNT(cm.message_id) as message_count
-                    FROM chat_sessions_bert_base cs
-                    LEFT JOIN chat_messages_bert_base cm ON cs.session_id = cm.session_id
+                    FROM chat_sessions_rag cs
+                    LEFT JOIN chat_messages_rag cm ON cs.session_id = cm.session_id
                     WHERE cs.user_id = %s
                     GROUP BY cs.session_id, cs.title, cs.created_at, cs.updated_at
                     ORDER BY cs.updated_at DESC;
@@ -292,8 +292,8 @@ def get_all_chat_sessions(user_id=None):
                         cs.created_at,
                         cs.updated_at,
                         COUNT(cm.message_id) as message_count
-                    FROM chat_sessions_bert_base cs
-                    LEFT JOIN chat_messages_bert_base cm ON cs.session_id = cm.session_id
+                    FROM chat_sessions_rag cs
+                    LEFT JOIN chat_messages_rag cm ON cs.session_id = cm.session_id
                     GROUP BY cs.session_id, cs.title, cs.created_at, cs.updated_at
                     ORDER BY cs.updated_at DESC;
                     """
@@ -323,7 +323,7 @@ def get_chat_history(session_id):
         with conn.cursor() as cur:
             # Get session metadata
             cur.execute(
-                "SELECT title, created_at, updated_at FROM chat_sessions_bert_base WHERE session_id = %s",
+                "SELECT title, created_at, updated_at FROM chat_sessions_rag WHERE session_id = %s",
                 (session_id,)
             )
             session_data = cur.fetchone()
@@ -334,7 +334,7 @@ def get_chat_history(session_id):
             cur.execute(
                 """
                 SELECT message_type, message_content, search_type, intent_data, books_data, created_at
-                FROM chat_messages_bert_base 
+                FROM chat_messages_rag 
                 WHERE session_id = %s 
                 ORDER BY created_at ASC
                 """,
@@ -377,7 +377,7 @@ def save_chat_message(session_id, message_type, message_content, search_type=Non
             if user_id and isinstance(user_id, str):
                 cur.execute(
                     """
-                    INSERT INTO chat_messages_bert_base 
+                    INSERT INTO chat_messages_rag 
                     (session_id, message_type, message_content, search_type, intent_data, books_data, user_id)
                     VALUES (%s, %s, %s, %s, %s, %s, %s::UUID)
                     """,
@@ -389,7 +389,7 @@ def save_chat_message(session_id, message_type, message_content, search_type=Non
             else:
                 cur.execute(
                     """
-                    INSERT INTO chat_messages_bert_base 
+                    INSERT INTO chat_messages_rag 
                     (session_id, message_type, message_content, search_type, intent_data, books_data, user_id)
                     VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """,
@@ -401,7 +401,7 @@ def save_chat_message(session_id, message_type, message_content, search_type=Non
             
             # Update session timestamp
             cur.execute(
-                "UPDATE chat_sessions_bert_base SET updated_at = CURRENT_TIMESTAMP WHERE session_id = %s",
+                "UPDATE chat_sessions_rag SET updated_at = CURRENT_TIMESTAMP WHERE session_id = %s",
                 (session_id,)
             )
         conn.commit()
@@ -431,7 +431,7 @@ def update_session_title(session_id, new_title):
         with conn.cursor() as cur:
             # First check if session exists
             cur.execute(
-                "SELECT session_id FROM chat_sessions_bert_base WHERE session_id = %s",
+                "SELECT session_id FROM chat_sessions_rag WHERE session_id = %s",
                 (session_id,)
             )
             if not cur.fetchone():
@@ -441,7 +441,7 @@ def update_session_title(session_id, new_title):
             # Update the title
             cur.execute(
                 """
-                UPDATE chat_sessions_bert_base 
+                UPDATE chat_sessions_rag 
                 SET title = %s, updated_at = CURRENT_TIMESTAMP 
                 WHERE session_id = %s
                 """,
@@ -485,7 +485,7 @@ def delete_chat_session(session_id):
         with conn.cursor() as cur:
             # First check if session exists
             cur.execute(
-                "SELECT session_id FROM chat_sessions_bert_base WHERE session_id = %s",
+                "SELECT session_id FROM chat_sessions_rag WHERE session_id = %s",
                 (session_id,)
             )
             if not cur.fetchone():
@@ -494,7 +494,7 @@ def delete_chat_session(session_id):
                 
             # Delete chat messages first (to handle foreign key constraints)
             cur.execute(
-                "DELETE FROM chat_messages_bert_base WHERE session_id = %s",
+                "DELETE FROM chat_messages_rag WHERE session_id = %s",
                 (session_id,)
             )
             messages_deleted = cur.rowcount
@@ -502,7 +502,7 @@ def delete_chat_session(session_id):
             
             # Then delete the session
             cur.execute(
-                "DELETE FROM chat_sessions_bert_base WHERE session_id = %s",
+                "DELETE FROM chat_sessions_rag WHERE session_id = %s",
                 (session_id,)
             )
             session_deleted = cur.rowcount > 0
@@ -540,7 +540,7 @@ def clear_chat_history(session_id):
         with conn.cursor() as cur:
             # First check if session exists
             cur.execute(
-                "SELECT session_id FROM chat_sessions_bert_base WHERE session_id = %s",
+                "SELECT session_id FROM chat_sessions_rag WHERE session_id = %s",
                 (session_id,)
             )
             if not cur.fetchone():
@@ -549,7 +549,7 @@ def clear_chat_history(session_id):
                 
             # Delete only the messages, not the session
             cur.execute(
-                "DELETE FROM chat_messages_bert_base WHERE session_id = %s",
+                "DELETE FROM chat_messages_rag WHERE session_id = %s",
                 (session_id,)
             )
             messages_deleted = cur.rowcount
@@ -557,7 +557,7 @@ def clear_chat_history(session_id):
             
             # Update the session's timestamp
             cur.execute(
-                "UPDATE chat_sessions_bert_base SET updated_at = CURRENT_TIMESTAMP WHERE session_id = %s",
+                "UPDATE chat_sessions_rag SET updated_at = CURRENT_TIMESTAMP WHERE session_id = %s",
                 (session_id,)
             )
             session_updated = cur.rowcount > 0

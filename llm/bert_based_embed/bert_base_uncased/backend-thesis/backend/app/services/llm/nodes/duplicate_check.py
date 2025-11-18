@@ -33,12 +33,12 @@ def duplicate_check(state: RAGState):
                 # Get the last bot message to see if it contains a question
                 cur.execute("""
                     SELECT message_content, intent_data
-                    FROM chat_messages_bert_base
+                    FROM chat_messages_rag
                     WHERE session_id = %s
                         AND message_type = 'assistant'
                         AND created_at = (
                         SELECT MAX(created_at)
-                        FROM chat_messages_bert_base
+                        FROM chat_messages_rag
                         WHERE session_id = %s
                             AND message_type = 'assistant'
                         )
@@ -70,13 +70,13 @@ def duplicate_check(state: RAGState):
                     m2.message_content as bot_response,
                     m2.intent_data,
                     m1.created_at
-                FROM chat_messages_bert_base m1
-                LEFT JOIN chat_messages_bert_base m2 ON m1.session_id = m2.session_id 
+                FROM chat_messages_rag m1
+                LEFT JOIN chat_messages_rag m2 ON m1.session_id = m2.session_id 
                     AND m2.created_at > m1.created_at 
                     AND m2.message_type = 'assistant'
                     AND m2.created_at = (
                         SELECT MIN(created_at) 
-                        FROM chat_messages_bert_base 
+                        FROM chat_messages_rag 
                         WHERE session_id = m1.session_id 
                         AND message_type = 'assistant' 
                         AND created_at > m1.created_at

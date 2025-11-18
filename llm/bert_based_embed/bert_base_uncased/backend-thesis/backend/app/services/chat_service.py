@@ -59,7 +59,7 @@ class ChatService:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    INSERT INTO chat_sessions_bert_base (user_id, title)
+                    INSERT INTO chat_sessions_rag (user_id, title)
                     VALUES (%s, %s)
                     RETURNING session_id, title, created_at
                     """,
@@ -101,7 +101,7 @@ class ChatService:
                 cur.execute(
                     """
                     SELECT session_id, title, created_at, updated_at
-                    FROM chat_sessions_bert_base
+                    FROM chat_sessions_rag
                     WHERE user_id = %s
                     ORDER BY updated_at DESC
                     """,
@@ -145,7 +145,7 @@ class ChatService:
                 cur.execute(
                     """
                     SELECT session_id, title, created_at, updated_at
-                    FROM chat_sessions_bert_base
+                    FROM chat_sessions_rag
                     WHERE session_id = %s AND user_id = %s
                     """,
                     (session_id, user_id)
@@ -166,7 +166,7 @@ class ChatService:
                 cur.execute(
                     """
                     SELECT message_id, message_type AS role, message_content AS content, books_data AS metadata, created_at
-                    FROM chat_messages_bert_base
+                    FROM chat_messages_rag
                     WHERE session_id = %s
                     ORDER BY created_at ASC
                     """,
@@ -209,7 +209,7 @@ class ChatService:
 
                 cur.execute(
                     """
-                    INSERT INTO chat_messages_bert_base (session_id, message_type, message_content, intent_data)
+                    INSERT INTO chat_messages_rag (session_id, message_type, message_content, intent_data)
                     VALUES (%s, %s, %s, %s)
                     RETURNING message_id, created_at
                     """,
@@ -222,7 +222,7 @@ class ChatService:
                 # Update session updated_at
                 cur.execute(
                     """
-                    UPDATE chat_sessions_bert_base
+                    UPDATE chat_sessions_rag
                     SET updated_at = CURRENT_TIMESTAMP
                     WHERE session_id = %s
                     """,
@@ -259,7 +259,7 @@ class ChatService:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    UPDATE chat_sessions_bert_base
+                    UPDATE chat_sessions_rag
                     SET title = %s, updated_at = CURRENT_TIMESTAMP
                     WHERE session_id = %s AND user_id = %s
                     RETURNING session_id, title, updated_at
@@ -298,7 +298,7 @@ class ChatService:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    DELETE FROM chat_sessions_bert_base
+                    DELETE FROM chat_sessions_rag
                     WHERE session_id = %s AND user_id = %s
                     RETURNING session_id
                     """,
@@ -334,7 +334,7 @@ class ChatService:
                 cur.execute(
                     """
                     SELECT session_id
-                    FROM chat_sessions_bert_base
+                    FROM chat_sessions_rag
                     WHERE session_id = %s AND user_id = %s
                     """,
                     (session_id, user_id)
@@ -346,7 +346,7 @@ class ChatService:
                 # Delete all messages
                 cur.execute(
                     """
-                    DELETE FROM chat_messages_bert_base
+                    DELETE FROM chat_messages_rag
                     WHERE session_id = %s
                     """,
                     (session_id,)
