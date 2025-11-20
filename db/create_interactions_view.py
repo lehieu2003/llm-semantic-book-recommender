@@ -78,7 +78,7 @@ def create_user_item_interactions_view():
                         WHEN b.status = 'currently_reading' THEN 3.0
                         WHEN b.status = 'want_to_read' THEN 1.0
                         ELSE 0.0
-                    END as implicit_rating,
+                    END as implicit_rating => personal_rating, 
                     b.date_finished,
                     b.date_started,
                     b.status,

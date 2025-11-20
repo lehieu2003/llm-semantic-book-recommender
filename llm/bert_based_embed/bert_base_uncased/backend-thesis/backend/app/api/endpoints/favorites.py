@@ -87,18 +87,16 @@ async def remove_book_from_favorites(
 @router.put("/{isbn13}", response_model=Dict)
 async def update_favorite_item(
     isbn13: str = Path(..., description="Book ISBN-13"),
-    user_id: str = Query(..., description="User ID"),
-    item_data: FavoriteItemUpdate = Body(...),
+    current_user: dict = Depends(get_current_user),
     favorite_service: FavoriteService = Depends(get_favorite_service)
 ):
     """
     Update a favorite item.
     """
+    user_id = current_user.get("user_id")
     result = await favorite_service.update_favorite_item(
         user_id=user_id,
-        isbn13=isbn13,
-        tags=item_data.tags,
-        notes=item_data.notes
+        isbn13=isbn13
     )
     
     if not result["success"]:
@@ -110,28 +108,14 @@ async def update_favorite_item(
 
 @router.get("/user", response_model=Dict)
 async def get_user_favorites(
-    user_id: str = Query(..., description="User ID"),
+    current_user: dict = Depends(get_current_user),
     favorite_service: FavoriteService = Depends(get_favorite_service)
 ):
     """
     Get user's favorites.
     """
+    user_id = current_user.get("user_id")
     result = await favorite_service.get_user_favorites(user_id=user_id)
-    
-    if not result["success"]:
-        raise HTTPException(status_code=500, detail=result["error"])
-    
-    return result
-
-@router.get("/tags", response_model=Dict)
-async def get_popular_favorite_tags(
-    user_id: str = Query(..., description="User ID"),
-    favorite_service: FavoriteService = Depends(get_favorite_service)
-):
-    """
-    Get popular favorite tags for a user.
-    """
-    result = await favorite_service.get_popular_favorite_tags(user_id=user_id)
     
     if not result["success"]:
         raise HTTPException(status_code=500, detail=result["error"])
@@ -140,12 +124,13 @@ async def get_popular_favorite_tags(
 
 @router.get("/stats", response_model=Dict)
 async def get_favorites_stats(
-    user_id: str = Query(..., description="User ID"),
+    current_user: dict = Depends(get_current_user),
     favorite_service: FavoriteService = Depends(get_favorite_service)
 ):
     """
     Get favorites statistics.
     """
+    user_id = current_user.get("user_id")
     result = await favorite_service.get_favorites_stats(user_id=user_id)
     
     if not result["success"]:
@@ -156,12 +141,13 @@ async def get_favorites_stats(
 @router.get("/check/{isbn13}", response_model=Dict)
 async def is_book_favorited(
     isbn13: str = Path(..., description="Book ISBN-13"),
-    user_id: str = Query(..., description="User ID"),
+    current_user: dict = Depends(get_current_user),
     favorite_service: FavoriteService = Depends(get_favorite_service)
 ):
     """
     Check if a book is in user's favorites.
     """
+    user_id = current_user.get("user_id")
     result = await favorite_service.is_book_favorited(
         user_id=user_id,
         isbn13=isbn13

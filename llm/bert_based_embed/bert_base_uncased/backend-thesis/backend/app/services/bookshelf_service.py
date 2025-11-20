@@ -254,8 +254,6 @@ class BookshelfService:
                     bs.id, 
                     bs.isbn13, 
                     bs.status, 
-                    bs.notes, 
-                    bs.personal_rating, 
                     bs.added_at, 
                     bs.updated_at,
                     b.title,

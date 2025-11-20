@@ -34,15 +34,13 @@ class FavoriteService:
         print("ℹ️ Favorites table already exists in the database.")
         return {"success": True}
     
-    async def add_book_to_favorites(self, user_id: str, isbn13: str, tags: Optional[List[str]] = None, notes: Optional[str] = None):
+    async def add_book_to_favorites(self, user_id: str, isbn13: str):
         """
         Add a book to user's favorites.
         
         Args:
             user_id: ID of the user
             isbn13: ISBN13 of the book to add
-            tags: Optional list of tags (defaults to None)
-            notes: Optional notes (defaults to None)
         """
         conn = self.get_db_conn()
         if not conn:
@@ -74,11 +72,11 @@ class FavoriteService:
                     cur.execute(
                         """
                         UPDATE favorites
-                        SET tags = %s, notes = %s, updated_at = CURRENT_TIMESTAMP
+                        SET updated_at = CURRENT_TIMESTAMP
                         WHERE id = %s
-                        RETURNING id, tags, notes, created_at, updated_at
+                        RETURNING id, created_at, updated_at
                         """,
-                        (tags, notes, existing[0])
+                        (existing[0],)
                     )
                     
                     item = cur.fetchone()
@@ -91,21 +89,19 @@ class FavoriteService:
                             "id": item[0],
                             "user_id": user_id,
                             "isbn13": isbn13,
-                            "tags": item[1],
-                            "notes": item[2],
-                            "created_at": item[3],
-                            "updated_at": item[4]
+                            "created_at": item[1],
+                            "updated_at": item[2]
                         }
                     }
                 
                 # Add new entry
                 cur.execute(
                     """
-                    INSERT INTO favorites (user_id, isbn13, tags, notes)
-                    VALUES (%s, %s, %s, %s)
-                    RETURNING id, tags, notes, created_at, updated_at
+                    INSERT INTO favorites (user_id, isbn13)
+                    VALUES (%s, %s)
+                    RETURNING id, created_at, updated_at
                     """,
-                    (user_id, isbn13, tags, notes)
+                    (user_id, isbn13)
                 )
                 
                 item = cur.fetchone()
@@ -118,10 +114,8 @@ class FavoriteService:
                         "id": item[0],
                         "user_id": user_id,
                         "isbn13": isbn13,
-                        "tags": item[1],
-                        "notes": item[2],
-                        "created_at": item[3],
-                        "updated_at": item[4]
+                        "created_at": item[1],
+                        "updated_at": item[2]
                     }
                 }
                 
@@ -165,7 +159,7 @@ class FavoriteService:
         finally:
             conn.close()
     
-    async def update_favorite_item(self, user_id: str, isbn13: str, tags: Optional[List[str]] = None, notes: Optional[str] = None):
+    async def update_favorite_item(self, user_id: str, isbn13: str):
         """Update a favorite item."""
         conn = self.get_db_conn()
         if not conn:
@@ -186,33 +180,18 @@ class FavoriteService:
                 if not item:
                     return {"success": False, "error": "Book not found in favorites"}
                 
-                # Build update query
-                update_fields = []
+                # For now, just update the updated_at timestamp
+                # Additional update logic can be added here based on requirements
+                update_fields = ["updated_at = CURRENT_TIMESTAMP"]
                 params = []
                 
-                if tags is not None:
-                    update_fields.append("tags = %s")
-                    params.append(tags)
-                
-                if notes is not None:
-                    update_fields.append("notes = %s")
-                    params.append(notes)
-                
-                if not update_fields:
-                    return {"success": False, "error": "No fields to update"}
-                
-                # Add updated_at
-                update_fields.append("updated_at = CURRENT_TIMESTAMP")
-                
                 # Add item_id for WHERE clause
-                params.append(item[0])
-                
-                # Execute update
+                params.append(item[0])                # Execute update
                 query = f"""
                 UPDATE favorites
                 SET {", ".join(update_fields)}
                 WHERE id = %s
-                RETURNING id, isbn13, tags, notes, created_at, updated_at
+                RETURNING id, isbn13, created_at, updated_at
                 """
                 
                 cur.execute(query, params)
@@ -226,10 +205,8 @@ class FavoriteService:
                         "id": updated_item[0],
                         "user_id": user_id,
                         "isbn13": updated_item[1],
-                        "tags": updated_item[2],
-                        "notes": updated_item[3],
-                        "created_at": updated_item[4],
-                        "updated_at": updated_item[5]
+                        "created_at": updated_item[2],
+                        "updated_at": updated_item[3]
                     }
                 }
                 
@@ -252,8 +229,6 @@ class FavoriteService:
                     SELECT 
                         f.id, 
                         f.isbn13, 
-                        f.tags, 
-                        f.notes, 
                         f.created_at, 
                         f.updated_at,
                         b.title,
@@ -277,18 +252,16 @@ class FavoriteService:
                     items.append({
                         "id": item[0],
                         "isbn13": item[1],
-                        "tags": item[2],
-                        "notes": item[3],
-                        "created_at": item[4],
-                        "updated_at": item[5],
+                        "created_at": item[2],
+                        "updated_at": item[3],
                         "book": {
                             "isbn13": item[1],
-                            "title": item[6],
-                            "authors": item[7],
-                            "image_url": item[8],
-                            "average_rating": float(item[9]) if item[9] else None,
-                            "ratings_count": item[10],
-                            "simple_categories": item[11]
+                            "title": item[4],
+                            "authors": item[5],
+                            "image_url": item[6],
+                            "average_rating": float(item[7]) if item[7] and str(item[7]).replace('.', '').isdigit() else None,
+                            "ratings_count": item[8],
+                            "simple_categories": item[9]
                         }
                     })
                 
@@ -302,49 +275,7 @@ class FavoriteService:
             return {"success": False, "error": str(e)}
         finally:
             conn.close()
-    
-    async def get_popular_favorite_tags(self, user_id: str):
-        """Get popular favorite tags for a user."""
-        conn = self.get_db_conn()
-        if not conn:
-            return {"success": False, "error": "Database connection failed"}
-        
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT 
-                        UNNEST(tags) as tag,
-                        COUNT(*) as count
-                    FROM favorites
-                    WHERE user_id = %s AND tags IS NOT NULL
-                    GROUP BY tag
-                    ORDER BY count DESC
-                    LIMIT 10
-                    """,
-                    (user_id,)
-                )
-                
-                tags_data = cur.fetchall()
-                tags = []
-                
-                for tag in tags_data:
-                    tags.append({
-                        "tag": tag[0],
-                        "count": tag[1]
-                    })
-                
-                return {
-                    "success": True,
-                    "tags": tags
-                }
-                
-        except Exception as e:
-            print(f"❌ Error getting popular favorite tags: {e}")
-            return {"success": False, "error": str(e)}
-        finally:
-            conn.close()
-    
+
     async def get_favorites_stats(self, user_id: str):
         """Get favorites statistics."""
         conn = self.get_db_conn()
@@ -360,36 +291,36 @@ class FavoriteService:
                 )
                 
                 total_favorites = cur.fetchone()[0]
-                
-                # Get popular tags
+                   
+                # Get recent activity grouped by date
                 cur.execute(
                     """
                     SELECT 
-                        UNNEST(tags) as tag,
-                        COUNT(*) as count
+                        DATE(created_at) AS date,
+                        COUNT(*) AS count
                     FROM favorites
-                    WHERE user_id = %s AND tags IS NOT NULL
-                    GROUP BY tag
-                    ORDER BY count DESC
-                    LIMIT 5
+                    WHERE user_id = %s
+                    GROUP BY DATE(created_at)
+                    ORDER BY date DESC
+                    LIMIT 30  -- Optional: limit to recent 30 days for performance
                     """,
                     (user_id,)
                 )
                 
-                tags_data = cur.fetchall()
-                popular_tags = []
+                activity_data = cur.fetchall()
+                recent_activity = []
                 
-                for tag in tags_data:
-                    popular_tags.append({
-                        "tag": tag[0],
-                        "count": tag[1]
+                for activity in activity_data:
+                    recent_activity.append({
+                        "date": activity[0].strftime('%Y-%m-%d') if activity[0] else None,
+                        "count": activity[1]
                     })
                 
                 return {
                     "success": True,
                     "stats": {
                         "total_favorites": total_favorites,
-                        "popular_tags": popular_tags
+                        "recent_activity": recent_activity
                     }
                 }
                 

@@ -30,6 +30,52 @@ def get_db_connection():
         print(f"❌ Error connecting to database: {e}")
         return None
 
+def clear_fake_data():
+    """
+    Xóa tất cả dữ liệu giả từ bảng bookshelf và favorites
+    """
+    conn = get_db_connection()
+    if not conn:
+        print("❌ Failed to connect to database")
+        return False
+    
+    try:
+        with conn.cursor() as cur:
+            # Đếm số lượng record trước khi xóa
+            cur.execute("SELECT COUNT(*) FROM bookshelf")
+            bookshelf_count = cur.fetchone()[0]
+            
+            cur.execute("SELECT COUNT(*) FROM favorites")
+            favorites_count = cur.fetchone()[0]
+            
+            print(f"📊 Trước khi xóa: {bookshelf_count} bookshelf entries, {favorites_count} favorites entries")
+            
+            # Xóa tất cả dữ liệu từ bookshelf
+            print("🗑️ Xóa dữ liệu từ bảng bookshelf...")
+            cur.execute("DELETE FROM bookshelf")
+            bookshelf_deleted = cur.rowcount
+            
+            # Xóa tất cả dữ liệu từ favorites
+            print("🗑️ Xóa dữ liệu từ bảng favorites...")
+            cur.execute("DELETE FROM favorites")
+            favorites_deleted = cur.rowcount
+            
+            conn.commit()
+            print(f"✅ Đã xóa {bookshelf_deleted} bookshelf entries và {favorites_deleted} favorites entries")
+            
+            return True
+            
+    except Exception as e:
+        print(f"❌ Lỗi khi xóa dữ liệu giả: {e}")
+        import traceback
+        traceback.print_exc()
+        if conn:
+            conn.rollback()
+        return False
+    finally:
+        if conn:
+            conn.close()
+
 def generate_fake_bookshelf_entries(num_users=30, books_per_user=10):
     """
     Tạo dữ liệu giả cho bảng bookshelf
@@ -78,11 +124,6 @@ def generate_fake_bookshelf_entries(num_users=30, books_per_user=10):
                 user_books = random.sample(all_books, min(num_books, len(all_books)))
                 
                 for isbn13 in user_books:
-                    # Tạo personal rating ngẫu nhiên từ 1-5 (có thể là số thập phân)
-                    personal_rating = round(random.uniform(1, 5), 1)
-                    if random.random() < 0.3:  # 30% chance of null rating
-                        personal_rating = None
-                    
                     # Status ngẫu nhiên
                     status = random.choices(
                         ['read', 'currently_reading', 'want_to_read'],
@@ -91,27 +132,26 @@ def generate_fake_bookshelf_entries(num_users=30, books_per_user=10):
                     
                     # Thời gian đọc
                     days_ago = random.randint(1, 365)
-                    created_at = datetime.now() - timedelta(days=days_ago)
-                    updated_at = created_at
+                    added_at = datetime.now() - timedelta(days=days_ago)
+                    updated_at = added_at
                     
                     date_started = None
                     date_finished = None
                     
                     if status == 'read':
-                        date_started = created_at - timedelta(days=random.randint(5, 30))
-                        date_finished = created_at
+                        date_started = added_at - timedelta(days=random.randint(5, 30))
+                        date_finished = added_at
                     elif status == 'currently_reading':
-                        date_started = created_at
+                        date_started = added_at
                         date_finished = None
                     
                     bookshelf_data.append((
                         user_id,
                         isbn13,
-                        personal_rating,
                         status,
                         date_started,
                         date_finished,
-                        created_at,
+                        added_at,
                         updated_at
                     ))
                     total_entries += 1
@@ -128,18 +168,17 @@ def generate_fake_bookshelf_entries(num_users=30, books_per_user=10):
                 params = []
                 
                 for data in batch:
-                    values_list.append("(DEFAULT, %s, %s, %s, %s, %s, %s, %s, %s)")
+                    values_list.append("(DEFAULT, %s, %s, %s, %s, %s, %s, %s)")
                     params.extend(data)
                 
                 values_clause = ", ".join(values_list)
                 
                 try:
                     query = f"""
-                        INSERT INTO bookshelf (id, user_id, isbn13, personal_rating, status, date_started, date_finished, created_at, updated_at)
+                        INSERT INTO bookshelf (id, user_id, isbn13, status, date_started, date_finished, added_at, updated_at)
                         VALUES {values_clause}
                         ON CONFLICT (user_id, isbn13) 
                         DO UPDATE SET 
-                            personal_rating = EXCLUDED.personal_rating,
                             status = EXCLUDED.status,
                             date_started = EXCLUDED.date_started,
                             date_finished = EXCLUDED.date_finished,
@@ -296,14 +335,14 @@ def recreate_interactions_view():
             print(f"ℹ️ Bookshelf columns: {bookshelf_columns}")
             
             # Xác định các cột thời gian dựa trên cấu trúc bảng
-            has_created_at = 'created_at' in bookshelf_columns
+            has_added_at = 'added_at' in bookshelf_columns
             has_updated_at = 'updated_at' in bookshelf_columns
             
-            if not has_created_at or not has_updated_at:
+            if not has_added_at or not has_updated_at:
                 print("⚠️ Missing timestamp columns in bookshelf table, using NOW() instead")
             
             # Xây dựng phần interaction_date và last_interaction
-            interaction_date = "b.created_at" if has_created_at else "NOW()"
+            interaction_date = "b.added_at" if has_added_at else "NOW()"
             last_interaction = "b.updated_at" if has_updated_at else "NOW()"
             days_since = f"EXTRACT(EPOCH FROM (NOW() - {last_interaction}))/86400" 
             
@@ -321,7 +360,7 @@ def recreate_interactions_view():
                 SELECT 
                     b.user_id, 
                     b.isbn13, 
-                    b.personal_rating as explicit_rating,
+                    NULL as explicit_rating,
                     CASE
                         WHEN b.status = 'read' THEN 4.0
                         WHEN b.status = 'currently_reading' THEN 3.0
@@ -368,6 +407,14 @@ def recreate_interactions_view():
 
 if __name__ == "__main__":
     print("🚀 Bắt đầu tạo dữ liệu giả cho interactions view...")
+    
+    # Xóa dữ liệu cũ trước
+    print("\n=== Xóa dữ liệu cũ ===")
+    clear_success = clear_fake_data()
+    
+    if not clear_success:
+        print("❌ Không thể xóa dữ liệu cũ, dừng script")
+        sys.exit(1)
     
     # Tạo bookshelf entries
     print("\n=== Tạo dữ liệu bookshelf ===")

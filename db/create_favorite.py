@@ -196,7 +196,7 @@ def update_favorite_item(user_id, isbn13, notes=None, favorite_reason=None, tags
         if conn:
             conn.close()
 
-def get_user_favorites(user_id, limit=50, offset=0, tags=None):
+def get_user_favorites(user_id, limit=50, offset=0):
     """Get user's favorites with optional filtering by tags."""
     conn = None
     try:
@@ -205,14 +205,10 @@ def get_user_favorites(user_id, limit=50, offset=0, tags=None):
             # Build query with optional tags filter
             where_clause = "WHERE f.user_id = %s"
             query_params = [user_id]
-            
-            if tags:
-                where_clause += " AND f.tags && %s"
-                query_params.append(tags)
-            
+                        
             query = f"""
                 SELECT 
-                    f.id, f.isbn13, f.notes, f.favorite_reason, f.tags,
+                    f.id, f.isbn13,
                     f.created_at, f.updated_at,
                     b.title, b.authors, b.thumbnail, b.description, 
                     b.published_year, b.average_rating, b.num_pages
@@ -410,8 +406,7 @@ def admin_get_all_favorites(page=1, limit=25, search='', user_filter=''):
             # Get favorite items
             query = f"""
                 SELECT f.id, f.user_id, u.username, u.email, f.isbn13, 
-                       b.title, b.authors, b.thumbnail, f.notes, f.favorite_reason,
-                       f.tags, f.created_at, f.updated_at
+                       b.title, b.authors, b.thumbnail, f.created_at, f.updated_at
                 FROM favorites f
                 JOIN users u ON f.user_id = u.user_id
                 JOIN books b ON f.isbn13 = b.isbn13
@@ -537,67 +532,6 @@ def admin_update_favorite_item(favorite_id, notes=None, favorite_reason=None, ta
         if conn:
             conn.rollback()
         return {"success": False, "message": "Failed to update favorite item"}
-    finally:
-        if conn:
-            conn.close()
-
-def admin_get_user_favorites_stats():
-    """Get favorites statistics for all users (admin only)."""
-    conn = None
-    try:
-        conn = get_db_connection()
-        
-        with conn.cursor() as cur:
-            # Get total favorite items
-            cur.execute("SELECT COUNT(*) FROM favorites")
-            total_items = cur.fetchone()[0]
-            
-            # Get most popular tags
-            cur.execute("""
-                SELECT UNNEST(tags) as tag, COUNT(*) as count
-                FROM favorites 
-                WHERE tags IS NOT NULL 
-                GROUP BY tag 
-                ORDER BY count DESC 
-                LIMIT 10
-            """)
-            popular_tags = []
-            for row in cur.fetchall():
-                popular_tags.append({
-                    'tag': row[0],
-                    'count': row[1]
-                })
-            
-            # Get users with most favorites
-            cur.execute("""
-                SELECT u.username, u.email, COUNT(f.id) as favorite_count
-                FROM users u
-                LEFT JOIN favorites f ON u.user_id = f.user_id
-                GROUP BY u.user_id, u.username, u.email
-                HAVING COUNT(f.id) > 0
-                ORDER BY favorite_count DESC
-                LIMIT 10
-            """)
-            top_users = []
-            for row in cur.fetchall():
-                top_users.append({
-                    'username': row[0],
-                    'email': row[1],
-                    'favorite_count': row[2]
-                })
-            
-            return {
-                "success": True,
-                "stats": {
-                    "total_items": total_items,
-                    "popular_tags": popular_tags,
-                    "top_users": top_users
-                }
-            }
-        
-    except Exception as e:
-        print(f"❌ Error getting favorites stats: {e}")
-        return {"success": False, "message": "Failed to get favorites stats"}
     finally:
         if conn:
             conn.close()
