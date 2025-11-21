@@ -14,6 +14,7 @@ from app.api.endpoints.home import router as home_router
 from app.api.endpoints.advanced_recommendations import router as advanced_recommendations_router
 from app.api.endpoints.user_chats import router as user_chats_router
 from app.api.endpoints.chat_based_recommendations import router as chat_based_recommendations_router
+from app.api.endpoints.similarity_management import router as similarity_management_router
 
 api_router = APIRouter()
 
@@ -22,6 +23,7 @@ api_router.include_router(health_router, tags=["health"])
 api_router.include_router(books_router, prefix="/books", tags=["books"])
 api_router.include_router(advanced_recommendations_router, prefix="/advanced-recommendations", tags=["advanced-recommendations"])
 api_router.include_router(chat_based_recommendations_router, prefix="/recommendations", tags=["chat-recommendations"])
+api_router.include_router(similarity_management_router, prefix="/similarity", tags=["similarity-management"])
 api_router.include_router(users_router, prefix="/users", tags=["users"])
 api_router.include_router(oauth_router, prefix="/auth", tags=["oauth"])
 api_router.include_router(chats_router, prefix="/chats", tags=["chats"])

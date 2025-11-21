@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Query, HTTPException, Path
 from typing import Optional, List
+import re
 from app.schemas.recommendation import (
     ContentBasedResponse,
     CollaborativeResponse,
@@ -12,6 +13,12 @@ from app.services.hybrid_recommendation_service import HybridRecommendationServi
 from app.api.dependencies import get_current_user
 from app.schemas.user import User
 from uuid import UUID
+
+def validate_isbn13(isbn13: str) -> str:
+    """Validate ISBN13 format."""
+    if not re.match(r'^\d{13}$', isbn13):
+        raise HTTPException(status_code=400, detail="Invalid ISBN13 format. Must be 13 digits.")
+    return isbn13
 
 router = APIRouter()
 
@@ -27,9 +34,12 @@ async def get_content_based_recommendations(
     """
     Get content-based book recommendations similar to a specific book.
     """
+    # Validate ISBN13 format
+    validated_isbn13 = validate_isbn13(isbn13)
+    
     # Get book details
     similar_books = await content_service.get_similar_books(
-        isbn13=isbn13,
+        isbn13=validated_isbn13,
         limit=limit,
         author_weight=author_weight,
         category_weight=category_weight,
@@ -125,9 +135,12 @@ async def get_item_collaborative_recommendations(
     """
     Get item-based collaborative filtering recommendations for a specific book.
     """
+    # Validate ISBN13 format
+    validated_isbn13 = validate_isbn13(isbn13)
+    
     # Get item-based recommendations
     recommendations = await collaborative_service.get_item_based_recommendations(
-        isbn13=isbn13,
+        isbn13=validated_isbn13,
         limit=limit
     )
     
@@ -220,8 +233,11 @@ async def get_hybrid_book_recommendations(
     """
     Get hybrid recommendations for a specific book combining multiple approaches.
     """
+    # Validate ISBN13 format
+    validated_isbn13 = validate_isbn13(isbn13)
+    
     return await hybrid_service.get_hybrid_recommendations_for_book(
-        isbn13=isbn13,
+        isbn13=validated_isbn13,
         limit=limit,
         content_weight=content_weight,
         collaborative_weight=collaborative_weight,
@@ -326,10 +342,12 @@ async def get_popular_books(
 async def get_rating_matrix(
     max_users: int = Query(10, ge=1, le=50, description="Maximum number of users to include"),
     max_items: int = Query(10, ge=1, le=50, description="Maximum number of items to include"),
-    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service)
+    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
+    current_user: User = Depends(get_current_user)
 ):
     """
     Debug endpoint to log the user-item rating matrix for visualization.
+    Requires authentication.
     """
     await collaborative_service.log_user_item_matrix(max_users=max_users, max_items=max_items)
     return {"message": "Rating matrix logged. Check server logs for details."}
