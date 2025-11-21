@@ -230,6 +230,33 @@ async def get_similarity_statistics(
         raise HTTPException(status_code=500, detail=f"Error getting statistics: {str(e)}")
 
 # Scheduler Management Endpoints
+@router.post("/cancel-computation")
+async def cancel_current_computation(
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Emergency endpoint to cancel/restart server to stop stuck computations.
+    This is a temporary solution - in production you'd want proper task cancellation.
+    """
+    import os
+    import signal
+    
+    try:
+        logger.warning("Emergency computation cancellation requested by user")
+        # Send SIGTERM to current process to gracefully restart
+        # Note: This is a simple approach - in production use proper task management
+        os.kill(os.getpid(), signal.SIGTERM)
+        return {
+            "status": "success",
+            "message": "Server restart initiated to cancel computation"
+        }
+    except Exception as e:
+        logger.error(f"Error cancelling computation: {str(e)}")
+        return {
+            "status": "error", 
+            "message": "Please restart server manually to cancel computation"
+        }
+
 @router.post("/scheduler/start")
 async def start_scheduler(
     scheduler_service: SimilaritySchedulerService = Depends(get_scheduler_service),

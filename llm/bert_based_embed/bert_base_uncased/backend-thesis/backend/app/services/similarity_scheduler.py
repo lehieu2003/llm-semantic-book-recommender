@@ -3,6 +3,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Optional
 from contextlib import asynccontextmanager
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -128,29 +129,65 @@ class SimilaritySchedulerService:
             return False
     
     async def _update_similarities(self):
-        """Update both item and user similarities."""
-        try:
-            from app.services.collaborative_service import get_collaborative_service
-            
-            collaborative_service = get_collaborative_service()
-            
-            logger.info("Starting automatic similarity update")
-            result = await collaborative_service.compute_all_similarities(
-                item_threshold=0.1,
-                user_threshold=0.1
-            )
-            
-            if result.get('status') == 'completed':
-                logger.info("Automatic similarity update completed successfully")
-            else:
-                logger.error(f"Similarity update failed: {result}")
+        """Update both item and user similarities with retry logic."""
+        max_retries = 3
+        retry_delay = 60  # seconds
+        
+        for attempt in range(max_retries):
+            try:
+                from app.services.collaborative_service import get_collaborative_service
                 
+                collaborative_service = get_collaborative_service()
+                
+                logger.info(f"Starting automatic similarity update (attempt {attempt + 1}/{max_retries})")
+                
+                # Use smaller thresholds and batch sizes for better reliability
+                result = await collaborative_service.compute_all_similarities(
+                    item_threshold=0.15,  # Slightly higher threshold to reduce data volume
+                    user_threshold=0.15
+                )
+                
+                if result.get('status') == 'completed':
+                    logger.info("Automatic similarity update completed successfully")
+                    return
+                else:
+                    logger.error(f"Similarity update failed: {result}")
+                    if attempt < max_retries - 1:
+                        logger.info(f"Retrying in {retry_delay} seconds...")
+                        await asyncio.sleep(retry_delay)
+                    
+            except Exception as e:
+                logger.error(f"Error during automatic similarity update (attempt {attempt + 1}): {str(e)}")
+                if attempt < max_retries - 1:
+                    logger.info(f"Retrying in {retry_delay} seconds...")
+                    await asyncio.sleep(retry_delay)
+                else:
+                    logger.error("All retry attempts failed for similarity update")
+                    # Don't raise exception to keep scheduler running
+                    return
+    
+    async def _check_database_health(self) -> bool:
+        """Check if database connection is healthy before operations."""
+        try:
+            from app.core.database import get_db_connection
+            
+            async with get_db_connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("SELECT 1")
+                    return True
         except Exception as e:
-            logger.error(f"Error during automatic similarity update: {str(e)}")
+            logger.error(f"Database health check failed: {str(e)}")
+            return False
     
     async def force_update(self):
-        """Force an immediate similarity update."""
+        """Force an immediate similarity update with health check."""
         logger.info("Forcing immediate similarity update")
+        
+        # Check database health first
+        if not await self._check_database_health():
+            logger.error("Database health check failed, skipping similarity update")
+            return
+            
         await self._update_similarities()
 
 # Global scheduler instance

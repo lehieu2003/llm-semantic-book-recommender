@@ -427,7 +427,12 @@ class CollaborativeFilteringService:
         Returns:
             Dictionary with computation statistics
         """
+        start_time = datetime.now()
+        logger.info(f"[STEP 1] Starting item similarity computation at {start_time}")
+        
         try:
+            # Step 1: Load ratings
+            logger.info("[STEP 1.1] Loading ratings from database...")
             async with get_db_connection() as conn:
                 async with conn.cursor() as cur:
                     # Get all ratings
@@ -440,51 +445,139 @@ class CollaborativeFilteringService:
                     await cur.execute(ratings_query)
                     ratings = await cur.fetchall()
                     
-                    if len(ratings) < 2:
-                        return {"status": "error", "message": "Insufficient rating data"}
+            step1_time = datetime.now()
+            logger.info(f"[STEP 1.2] Loaded {len(ratings)} ratings in {(step1_time - start_time).total_seconds():.2f}s")
+                    
+            if len(ratings) < 2:
+                return {"status": "error", "message": "Insufficient rating data"}
             
-            # Convert to DataFrame and create user-item matrix
+            # Step 2: Convert to DataFrame
+            logger.info("[STEP 2] Converting to DataFrame...")
             df = pd.DataFrame(ratings)
-            logger.info(f"Processing {len(ratings)} ratings for similarity computation")
+            step2_time = datetime.now()
+            logger.info(f"[STEP 2] DataFrame created in {(step2_time - step1_time).total_seconds():.2f}s")
+            logger.info(f"DataFrame shape: {df.shape}, Memory usage: {df.memory_usage().sum() / 1024 / 1024:.2f} MB")
             
-            # Create pivot table (user-item matrix)
+            # Step 3: Create pivot table
+            logger.info("[STEP 3] Creating user-item pivot table...")
+            unique_users = df['user_id'].nunique()
+            unique_books = df['isbn13'].nunique()
+            logger.info(f"Unique users: {unique_users}, Unique books: {unique_books}, Expected matrix size: {unique_users}x{unique_books}")
+            
             user_item_matrix = df.pivot_table(
                 index='user_id', 
                 columns='isbn13', 
                 values='rating', 
                 fill_value=0
             )
+            step3_time = datetime.now()
+            logger.info(f"[STEP 3] Pivot table created in {(step3_time - step2_time).total_seconds():.2f}s")
+            logger.info(f"User-item matrix shape: {user_item_matrix.shape}")
             
-            # Transpose to get item-user matrix for item similarity
+            # Step 4: Transpose to item-user matrix
+            logger.info("[STEP 4] Transposing to item-user matrix...")
             item_user_matrix = user_item_matrix.T
+            step4_time = datetime.now()
+            logger.info(f"[STEP 4] Transpose completed in {(step4_time - step3_time).total_seconds():.2f}s")
+            logger.info(f"Item-user matrix shape: {item_user_matrix.shape}")
             
-            # Compute cosine similarity
-            logger.info("Computing cosine similarity matrix...")
+            # Step 5: Compute cosine similarity
+            logger.info("[STEP 5] Computing cosine similarity matrix...")
+            logger.info(f"About to compute similarity for {item_user_matrix.shape[0]} items")
+            
+            # Add memory check before similarity computation
+            matrix_size_mb = (item_user_matrix.shape[0] ** 2 * 8) / 1024 / 1024  # 8 bytes per float64
+            logger.info(f"Expected similarity matrix size: {matrix_size_mb:.2f} MB")
+            
+            if matrix_size_mb > 1000:  # If > 1GB
+                logger.warning(f"Large matrix detected ({matrix_size_mb:.2f} MB). This may take a while...")
+            
             similarity_matrix = cosine_similarity(item_user_matrix.values)
+            step5_time = datetime.now()
+            logger.info(f"[STEP 5] Cosine similarity computed in {(step5_time - step4_time).total_seconds():.2f}s")
+            logger.info(f"Similarity matrix shape: {similarity_matrix.shape}")
             
-            # Store similarities in database
+            # Step 6: Store similarities in database
+            logger.info("[STEP 6] Preparing to store similarities in database...")
             items = item_user_matrix.index.tolist()
             similarities_count = 0
             
+            logger.info(f"Processing {len(items)} items for threshold {threshold}")
+            
+            # Count similarities above threshold first
+            logger.info("[STEP 6.1] Counting similarities above threshold...")
+            above_threshold_count = 0
+            for i in range(len(items)):
+                for j in range(len(items)):
+                    if i != j and similarity_matrix[i][j] > threshold:
+                        above_threshold_count += 1
+            
+            logger.info(f"Found {above_threshold_count} similarities above threshold {threshold}")
+            
+            step6_prep_time = datetime.now()
+            logger.info(f"[STEP 6.1] Threshold filtering completed in {(step6_prep_time - step5_time).total_seconds():.2f}s")
+            
+            logger.info("[STEP 6.2] Clearing existing similarities...")
             async with get_db_connection() as conn:
                 async with conn.cursor() as cur:
                     # Clear existing similarities
                     await cur.execute("DELETE FROM item_similarity")
                     
-                    # Insert new similarities
+            step6_clear_time = datetime.now()
+            logger.info(f"[STEP 6.2] Existing similarities cleared in {(step6_clear_time - step6_prep_time).total_seconds():.2f}s")
+            
+            logger.info("[STEP 6.3] Inserting new similarities with batch processing...")
+            async with get_db_connection() as conn:
+                async with conn.cursor() as cur:
+                    # Batch insert for much better performance
+                    batch_size = 1000
+                    batch_data = []
+                    insert_count = 0
+                    
                     for i, item1 in enumerate(items):
+                        if i % 50 == 0 and i > 0:  # Log progress every 50 items
+                            logger.info(f"Processing item {i}/{len(items)}, prepared {len(batch_data)} for batch, inserted {insert_count} total")
+                        
                         for j, item2 in enumerate(items):
                             if i != j and similarity_matrix[i][j] > threshold:
-                                await cur.execute("""
-                                    INSERT INTO item_similarity (isbn13_1, isbn13_2, similarity)
-                                    VALUES (%s, %s, %s)
-                                    ON CONFLICT (isbn13_1, isbn13_2) 
-                                    DO UPDATE SET similarity = EXCLUDED.similarity
-                                """, (item1, item2, float(similarity_matrix[i][j])))
-                                similarities_count += 1
+                                batch_data.append((item1, item2, float(similarity_matrix[i][j])))
+                                
+                                # Execute batch when it reaches batch_size
+                                if len(batch_data) >= batch_size:
+                                    await cur.executemany("""
+                                        INSERT INTO item_similarity (isbn13_1, isbn13_2, similarity)
+                                        VALUES (%s, %s, %s)
+                                        ON CONFLICT (isbn13_1, isbn13_2) 
+                                        DO UPDATE SET similarity = EXCLUDED.similarity
+                                    """, batch_data)
+                                    
+                                    insert_count += len(batch_data)
+                                    batch_data = []
+                                    
+                                    # Log progress every 10k inserts
+                                    if insert_count % 10000 == 0:
+                                        logger.info(f"Batch inserted {insert_count} similarities so far...")
                     
+                    # Insert remaining batch
+                    if batch_data:
+                        await cur.executemany("""
+                            INSERT INTO item_similarity (isbn13_1, isbn13_2, similarity)
+                            VALUES (%s, %s, %s)
+                            ON CONFLICT (isbn13_1, isbn13_2) 
+                            DO UPDATE SET similarity = EXCLUDED.similarity
+                        """, batch_data)
+                        insert_count += len(batch_data)
+                    
+                    similarities_count = insert_count
                     await conn.commit()
+                    logger.info(f"Batch insert completed! Total inserted: {insert_count}")
                     
+            step6_insert_time = datetime.now()
+            logger.info(f"[STEP 6.3] Inserted {similarities_count} similarities in {(step6_insert_time - step6_clear_time).total_seconds():.2f}s")
+                    
+            logger.info("[STEP 7] Updating computation metadata...")
+            async with get_db_connection() as conn:
+                async with conn.cursor() as cur:
                     # Update computation timestamp
                     await cur.execute("""
                         INSERT INTO similarity_metadata (type, last_computed, total_pairs)
@@ -495,13 +588,19 @@ class CollaborativeFilteringService:
                     """, (datetime.now(), similarities_count))
                     await conn.commit()
             
+            final_time = datetime.now()
+            total_duration = (final_time - start_time).total_seconds()
+            
+            logger.info(f"[COMPLETED] Item similarity computation finished in {total_duration:.2f}s")
             logger.info(f"Computed {similarities_count} item similarities from {len(items)} books")
+            
             return {
                 "status": "success",
                 "total_books": len(items),
                 "similarities_computed": similarities_count,
                 "threshold_used": threshold,
-                "computation_time": datetime.now().isoformat()
+                "computation_time": datetime.now().isoformat(),
+                "duration_seconds": total_duration
             }
             
         except Exception as e:
@@ -518,7 +617,12 @@ class CollaborativeFilteringService:
         Returns:
             Dictionary with computation statistics
         """
+        start_time = datetime.now()
+        logger.info(f"[USER-STEP 1] Starting user similarity computation at {start_time}")
+        
         try:
+            # Load ratings with timing
+            logger.info("[USER-STEP 1.1] Loading ratings from database...")
             async with get_db_connection() as conn:
                 async with conn.cursor() as cur:
                     # Get all ratings
@@ -531,26 +635,45 @@ class CollaborativeFilteringService:
                     await cur.execute(ratings_query)
                     ratings = await cur.fetchall()
                     
-                    if len(ratings) < 2:
-                        return {"status": "error", "message": "Insufficient rating data"}
+            step1_time = datetime.now()
+            logger.info(f"[USER-STEP 1.2] Loaded {len(ratings)} ratings in {(step1_time - start_time).total_seconds():.2f}s")
+                    
+            if len(ratings) < 2:
+                return {"status": "error", "message": "Insufficient rating data"}
             
             # Convert to DataFrame and create user-item matrix
+            logger.info("[USER-STEP 2] Converting to DataFrame...")
             df = pd.DataFrame(ratings)
-            logger.info(f"Processing {len(ratings)} ratings for user similarity computation")
+            step2_time = datetime.now()
+            logger.info(f"[USER-STEP 2] DataFrame created in {(step2_time - step1_time).total_seconds():.2f}s")
+            
+            unique_users = df['user_id'].nunique()
+            unique_books = df['isbn13'].nunique()
+            logger.info(f"Unique users: {unique_users}, Unique books: {unique_books}")
             
             # Create pivot table (user-item matrix)
+            logger.info("[USER-STEP 3] Creating user-item pivot table...")
             user_item_matrix = df.pivot_table(
                 index='user_id', 
                 columns='isbn13', 
                 values='rating', 
                 fill_value=0
             )
+            step3_time = datetime.now()
+            logger.info(f"[USER-STEP 3] Pivot table created in {(step3_time - step2_time).total_seconds():.2f}s")
+            logger.info(f"User-item matrix shape: {user_item_matrix.shape}")
             
             # Compute cosine similarity between users
-            logger.info("Computing user cosine similarity matrix...")
-            similarity_matrix = cosine_similarity(user_item_matrix.values)
+            logger.info("[USER-STEP 4] Computing user cosine similarity matrix...")
+            matrix_size_mb = (user_item_matrix.shape[0] ** 2 * 8) / 1024 / 1024
+            logger.info(f"Expected similarity matrix size: {matrix_size_mb:.2f} MB")
             
-            # Store similarities in database
+            similarity_matrix = cosine_similarity(user_item_matrix.values)
+            step4_time = datetime.now()
+            logger.info(f"[USER-STEP 4] User similarity computed in {(step4_time - step3_time).total_seconds():.2f}s")
+            
+            # Store similarities in database with batch processing
+            logger.info("[USER-STEP 5] Preparing user similarity database storage...")
             users = user_item_matrix.index.tolist()
             similarities_count = 0
             
@@ -559,37 +682,59 @@ class CollaborativeFilteringService:
                     # Clear existing similarities
                     await cur.execute("DELETE FROM user_similarity")
                     
-                    # Insert new similarities
+                    logger.info("[USER-STEP 5.1] Inserting user similarities with batch processing...")
+                    # Batch insert for performance
+                    batch_size = 1000
+                    batch_data = []
+                    insert_count = 0
+                    
                     for i, user1 in enumerate(users):
                         for j, user2 in enumerate(users):
                             if i != j and similarity_matrix[i][j] > threshold:
-                                await cur.execute("""
-                                    INSERT INTO user_similarity (user_id_1, user_id_2, similarity)
-                                    VALUES (%s, %s, %s)
-                                    ON CONFLICT (user_id_1, user_id_2) 
-                                    DO UPDATE SET similarity = EXCLUDED.similarity
-                                """, (str(user1), str(user2), float(similarity_matrix[i][j])))
-                                similarities_count += 1
+                                batch_data.append((str(user1), str(user2), float(similarity_matrix[i][j])))
+                                
+                                # Execute batch when full
+                                if len(batch_data) >= batch_size:
+                                    await cur.executemany("""
+                                        INSERT INTO user_similarity (user_id_1, user_id_2, similarity)
+                                        VALUES (%s, %s, %s)
+                                        ON CONFLICT (user_id_1, user_id_2) 
+                                        DO UPDATE SET similarity = EXCLUDED.similarity
+                                    """, batch_data)
+                                    
+                                    insert_count += len(batch_data)
+                                    batch_data = []
+                                    
+                                    if insert_count % 5000 == 0:
+                                        logger.info(f"User batch inserted {insert_count} similarities so far...")
                     
-                    await conn.commit()
+                    # Insert remaining
+                    if batch_data:
+                        await cur.executemany("""
+                            INSERT INTO user_similarity (user_id_1, user_id_2, similarity)
+                            VALUES (%s, %s, %s)
+                            ON CONFLICT (user_id_1, user_id_2) 
+                            DO UPDATE SET similarity = EXCLUDED.similarity
+                        """, batch_data)
+                        insert_count += len(batch_data)
                     
-                    # Update computation timestamp
-                    await cur.execute("""
-                        INSERT INTO similarity_metadata (type, last_computed, total_pairs)
-                        VALUES ('user', %s, %s)
-                        ON CONFLICT (type) DO UPDATE SET 
-                        last_computed = EXCLUDED.last_computed,
-                        total_pairs = EXCLUDED.total_pairs
-                    """, (datetime.now(), similarities_count))
+                    similarities_count = insert_count
                     await conn.commit()
+                    logger.info(f"User batch insert completed! Total inserted: {insert_count}")
+                    
+            final_time = datetime.now()
+            total_duration = (final_time - start_time).total_seconds()
             
+            logger.info(f"[USER-COMPLETED] User similarity computation finished in {total_duration:.2f}s")
             logger.info(f"Computed {similarities_count} user similarities from {len(users)} users")
+            
             return {
                 "status": "success",
                 "total_users": len(users),
                 "similarities_computed": similarities_count,
                 "threshold_used": threshold,
-                "computation_time": datetime.now().isoformat()
+                "computation_time": datetime.now().isoformat(),
+                "duration_seconds": total_duration
             }
             
         except Exception as e:
