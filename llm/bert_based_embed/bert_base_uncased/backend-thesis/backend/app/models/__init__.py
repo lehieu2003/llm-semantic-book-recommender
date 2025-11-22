@@ -4,9 +4,7 @@ Models package
 This package contains database models for the application.
 """
 
-from .user import User
-from .user_chat import UserConnection, ChatConversation, ConversationMember, ChatMessage, BookShare
-
+from .entity import UserConnection, ChatConversation, ConversationMember, ChatMessage, BookShare, User
 __all__ = [
     "User",
     "UserConnection", 

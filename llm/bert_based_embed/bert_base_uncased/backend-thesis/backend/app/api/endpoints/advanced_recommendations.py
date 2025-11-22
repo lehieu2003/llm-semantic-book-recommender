@@ -1,6 +1,9 @@
 from fastapi import APIRouter, Depends, Query, HTTPException, Path
 from typing import Optional, List
 import re
+
+from sqlalchemy.orm import Session
+from app.core.database import get_db_session
 from app.schemas.recommendation import (
     ContentBasedResponse,
     CollaborativeResponse,
@@ -13,6 +16,8 @@ from app.services.hybrid_recommendation_service import HybridRecommendationServi
 from app.api.dependencies import get_current_user
 from app.schemas.user import User
 from uuid import UUID
+
+from app.services.user_book_interaction import average_embedding, get_similar_books, get_top_books_for_user, get_top_books_for_user_with_embedding
 
 def validate_isbn13(isbn13: str) -> str:
     """Validate ISBN13 format."""
@@ -352,3 +357,20 @@ async def get_rating_matrix(
     await collaborative_service.log_user_item_matrix(max_users=max_users, max_items=max_items)
     return {"message": "Rating matrix logged. Check server logs for details."}
 
+
+@router.get("/recent-behavior", response_model=List[BookRecommendationItem]) 
+async def get_recent_behavior(
+    limit: int = Query(10, ge=1, le=50, description="Number of recent behavior to return"),
+    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session)
+):
+    """
+    Get recent behavior for a user.
+    """
+    top_books = get_top_books_for_user_with_embedding(db, str(current_user['user_id']), limit)
+    ids = [b.isbn13 for b in top_books]
+    embeddings = [b.embedding for b in top_books]
+    avg = average_embedding(top_books)
+    similar_books = get_similar_books(db, avg, limit)
+    return similar_books

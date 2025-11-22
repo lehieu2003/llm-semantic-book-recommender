@@ -4,7 +4,7 @@ from sqlalchemy import or_, and_, func, desc
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
-from app.models.user_chat import (
+from app.models.entity import (
     UserConnection, 
     ChatConversation, 
     ConversationMember, 
@@ -12,7 +12,7 @@ from app.models.user_chat import (
     BookShare,
     ConversationRole
 )
-from app.models.user import User
+from app.models.entity import User
 from app.schemas import user_chat as schemas
 
 
