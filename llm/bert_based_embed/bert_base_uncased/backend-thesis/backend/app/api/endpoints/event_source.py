@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db_session
 from app.models.event import EventCreate
+from app.services.behavior_colab import batch_update_user_similarity, build_user_item_matrix
 from app.services.chat_service import ChatService, get_chat_service
 from app.schemas.chat import ChatSessionCreate, ChatSessionUpdate, ChatMessageCreate
 from app.api.dependencies import get_current_user
@@ -50,3 +51,13 @@ async def batch_update_scores_for_user_endpoint(
     """
     batch_update_scores_for_user(db, user_id)
     return {"success": True, "message": "Scores updated successfully"}
+
+@router.post("/build-user-item-matrix", response_model=Dict)
+async def build_user_item_matrix_endpoint(
+    db: Session = Depends(get_db_session)
+):
+    """
+    Build user item matrix.
+    """
+    batch_update_user_similarity(db)
+    return {"success": True, "message": "User item matrix built successfully"}

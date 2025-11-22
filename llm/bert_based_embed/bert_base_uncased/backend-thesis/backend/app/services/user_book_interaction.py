@@ -220,3 +220,4 @@ def book_to_dict(book: Book) -> dict:
         "categories": book.categories,
         "average_rating": book.average_rating,
     }
+
