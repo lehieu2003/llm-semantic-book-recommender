@@ -373,4 +373,5 @@ async def get_recent_behavior(
     embeddings = [b.embedding for b in top_books]
     avg = average_embedding(top_books)
     similar_books = get_similar_books(db, avg, limit)
+    # todo: filter out books that are already in the top books
     return similar_books
