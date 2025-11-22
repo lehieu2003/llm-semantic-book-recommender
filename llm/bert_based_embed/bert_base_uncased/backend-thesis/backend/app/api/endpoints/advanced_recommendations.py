@@ -358,7 +358,7 @@ async def get_rating_matrix(
     return {"message": "Rating matrix logged. Check server logs for details."}
 
 
-@router.get("/recent-behavior", response_model=List[BookRecommendationItem]) 
+@router.get("/recent-behavior", response_model=List[dict]) 
 async def get_recent_behavior(
     limit: int = Query(10, ge=1, le=50, description="Number of recent behavior to return"),
     collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),

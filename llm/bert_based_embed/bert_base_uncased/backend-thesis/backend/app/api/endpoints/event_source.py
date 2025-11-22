@@ -13,7 +13,7 @@ from app.services.chat_service import ChatService, get_chat_service
 from app.schemas.chat import ChatSessionCreate, ChatSessionUpdate, ChatMessageCreate
 from app.api.dependencies import get_current_user
 from app.services.event_service import EventService, get_event_service
-from app.services.user_book_interaction import batch_update_scores_for_user
+from app.services.user_book_interaction import batch_update_scores, batch_update_scores_for_user
 
 router = APIRouter()
 
@@ -31,22 +31,22 @@ async def create_event_source(
     return await event_service.create_event(event_source_data)
 
 @router.post("/batch-update-scores", response_model=Dict)
-async def batch_update_scores(
+async def batch_update_scores_endpoint(
     db: Session = Depends(get_db_session)
 ):
     """
     Batch update scores for a user.
     """
-    asyncio.create_task(batch_update_scores(db))
+    batch_update_scores(db)
     return {"success": True, "message": "Scores updated successfully"}
 
 @router.post("/batch-update-scores/{user_id}", response_model=Dict)
-async def batch_update_scores_for_user(
+async def batch_update_scores_for_user_endpoint(
     user_id: UUID,
     db: Session = Depends(get_db_session)
 ):
     """
     Batch update scores for a user.
     """
-    asyncio.create_task(batch_update_scores_for_user(db, user_id))
+    batch_update_scores_for_user(db, user_id)
     return {"success": True, "message": "Scores updated successfully"}

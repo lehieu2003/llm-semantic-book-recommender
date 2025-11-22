@@ -14,7 +14,7 @@ router = APIRouter()
 
 class Payload(BaseModel):
     dwell_seconds: Optional[int] = 0
-    book_id: Optional[UUID] = None
+    book_id: Optional[str] = None
     status: Optional[str] = None
 
 class EventCreate(BaseModel):
@@ -31,6 +31,6 @@ class Event(BaseModel):
 
 class InteractionScore(BaseModel):
     user_id: UUID
-    book_id: UUID
+    book_id: str
     score: float
     updated_at: datetime

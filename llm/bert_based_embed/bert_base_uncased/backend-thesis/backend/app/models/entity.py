@@ -125,7 +125,11 @@ class BookFeature(Base):
 class BookEmbedding(Base):
     __tablename__ = "book_embeddings"
 
-    isbn13: Mapped[str] = mapped_column(String, primary_key=True)
+    isbn13: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("books.isbn13"),
+        primary_key=True
+    )
     embedding: Mapped[Optional[str]] = mapped_column(Vector)
 
     # Relationships
