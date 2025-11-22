@@ -124,18 +124,19 @@ def get_recent_events_for_user(session: Session, user_id: UUID):
     ).scalars().all()
 def batch_update_scores_for_user(session: Session, user_id: UUID):
     events = get_recent_events_for_user(session, user_id)
-    grouped: Dict[str, Dict[str, List[EventStore]]] = {}
+    grouped: Dict[str, List[EventStore]] = {}  # ✅ Chỉ cần 1 level vì đã biết user_id
+    
     for evt in events:
         bid = evt.payload['book_id']
-        grouped.setdefault(uid, {}).setdefault(bid, []).append(evt)
+        grouped.setdefault(bid, []).append(evt)
+    
     rows = []
     now = datetime.now()
-    for uid, books in grouped.items():
-        for bid, evlist in books.items():
-            score = calculate_score(evlist)
-            rows.append((uid, bid, score, now))
+    
+    for bid, evlist in grouped.items():
+        score = calculate_score(evlist)
+        rows.append((user_id, bid, score, now))
     bulk_upsert_scores(session, rows)
-
 
 
 ###########################################
@@ -168,9 +169,24 @@ def get_top_books_for_user_with_embedding(session: Session, user_id: UUID, limit
     ).scalars().all()
 
 
-###########################################
-# AVERAGE EMBEDDING
-###########################################
+
+def weighted_average_embedding(
+    embeddings: list[BookEmbedding],
+    scores: list[float] 
+) -> list[float]:
+    if not embeddings or not scores:
+        return []
+    
+    vectors = [np.array(x.embedding) for x in embeddings]
+    weights = np.array(scores)
+    
+    weights = weights / weights.sum()
+    
+
+    weighted_vec = np.average(vectors, axis=0, weights=weights)
+    
+    return weighted_vec.tolist()
+
 def average_embedding(embeddings: list[BookEmbedding]) -> list[float]:
 
     if not embeddings:
