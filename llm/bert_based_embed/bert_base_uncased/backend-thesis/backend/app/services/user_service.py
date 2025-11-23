@@ -166,6 +166,306 @@ class UserService:
         finally:
             conn.close()
     
+    async def register_user_with_verification(
+        self, 
+        username: str, 
+        email: str, 
+        password: str, 
+        full_name: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Register a new user and send email verification.
+        User account will be created in pending state until email is verified.
+        
+        Args:
+            username: Username
+            email: Email address
+            password: Plain text password
+            full_name: User's full name
+            
+        Returns:
+            Dict with success status and message
+        """
+        try:
+            # Import here to avoid circular imports
+            from app.services.email_service import get_email_service
+            import secrets
+            import hashlib
+            
+            email_service = get_email_service()
+            
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            try:
+                with conn.cursor() as cur:
+                    # Check if username or email already exists
+                    cur.execute("""
+                        SELECT username, email, email_verified 
+                        FROM users 
+                        WHERE username = %s OR email = %s
+                    """, (username, email))
+                    existing_user = cur.fetchone()
+                    
+                    if existing_user:
+                        if existing_user[0] == username:
+                            return {
+                                "success": False,
+                                "error": "Tên đăng nhập đã tồn tại"
+                            }
+                        elif existing_user[1] == email:
+                            if existing_user[2]:  # email_verified = True
+                                return {
+                                    "success": False,
+                                    "error": "Email đã được sử dụng"
+                                }
+                            else:
+                                # Email exists but not verified, update the existing record
+                                return await self._update_pending_registration(
+                                    email, username, password, full_name, email_service, conn
+                                )
+                    
+                    # Generate verification token
+                    verification_token = self._generate_verification_token()
+                    
+                    # Hash password
+                    hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+                    
+                    # Calculate expiration time (24 hours from now)
+                    expires_at = datetime.now() + timedelta(hours=24)
+                    
+                    # Insert new user with email_verified = False
+                    cur.execute("""
+                        INSERT INTO users (
+                            username, email, password_hash, full_name,
+                            email_verified, email_verification_token,
+                            email_verification_sent_at, email_verification_expires_at,
+                            created_at, updated_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (
+                        username, email, hashed_password, full_name,
+                        False, verification_token,
+                        datetime.now(), expires_at,
+                        datetime.now(), datetime.now()
+                    ))
+                    
+                    conn.commit()
+                    
+                    # Send verification email
+                    email_result = await email_service.send_verification_email(
+                        to_email=email,
+                        verification_token=verification_token,
+                        username=username
+                    )
+                    
+                    if not email_result["success"]:
+                        print(f"Failed to send verification email: {email_result.get('error')}")
+                    
+                    return {
+                        "success": True,
+                        "message": "Đăng ký thành công! Vui lòng kiểm tra email để xác nhận tài khoản.",
+                        "email": email,
+                        "verification_sent": email_result["success"],
+                        "note": "Tài khoản sẽ được kích hoạt sau khi xác nhận email"
+                    }
+                    
+            except Exception as e:
+                conn.rollback()
+                raise e
+            finally:
+                conn.close()
+                
+        except Exception as e:
+            print(f"❌ Error in register_user_with_verification: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Đăng ký thất bại: {str(e)}"
+            }
+    
+    async def verify_email(self, verification_token: str) -> Dict[str, Any]:
+        """
+        Verify email address using verification token.
+        
+        Args:
+            verification_token: Email verification token
+            
+        Returns:
+            Dict with success status and user data
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            try:
+                with conn.cursor() as cur:
+                    # Find user with this verification token
+                    cur.execute("""
+                        SELECT user_id, username, email, email_verified, 
+                               email_verification_expires_at
+                        FROM users 
+                        WHERE email_verification_token = %s
+                    """, (verification_token,))
+                    
+                    user = cur.fetchone()
+                    
+                    if not user:
+                        return {
+                            "success": False,
+                            "error": "Token xác nhận không hợp lệ"
+                        }
+                    
+                    user_id, username, email, email_verified, expires_at = user
+                    
+                    # Check if already verified
+                    if email_verified:
+                        return {
+                            "success": False,
+                            "error": "Email đã được xác nhận trước đó"
+                        }
+                    
+                    # Check if token has expired
+                    if datetime.now() > expires_at:
+                        return {
+                            "success": False,
+                            "error": "Token xác nhận đã hết hạn. Vui lòng yêu cầu gửi lại email xác nhận."
+                        }
+                    
+                    # Update user as verified
+                    cur.execute("""
+                        UPDATE users 
+                        SET email_verified = TRUE,
+                            email_verification_token = NULL,
+                            email_verification_sent_at = NULL,
+                            email_verification_expires_at = NULL,
+                            updated_at = %s
+                        WHERE user_id = %s
+                    """, (datetime.now(), user_id))
+                    
+                    conn.commit()
+                    
+                    return {
+                        "success": True,
+                        "message": "Email đã được xác nhận thành công! Tài khoản của bạn đã được kích hoạt.",
+                        "user": {
+                            "user_id": user_id,
+                            "username": username,
+                            "email": email,
+                            "email_verified": True
+                        }
+                    }
+                    
+            except Exception as e:
+                conn.rollback()
+                raise e
+            finally:
+                conn.close()
+                
+        except Exception as e:
+            print(f"❌ Error in verify_email: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Xác nhận email thất bại: {str(e)}"
+            }
+    
+    async def resend_verification_email(self, email: str) -> Dict[str, Any]:
+        """
+        Resend email verification for unverified accounts.
+        
+        Args:
+            email: User's email address
+            
+        Returns:
+            Dict with success status and message
+        """
+        try:
+            # Import here to avoid circular imports
+            from app.services.email_service import get_email_service
+            
+            email_service = get_email_service()
+            
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            try:
+                with conn.cursor() as cur:
+                    # Find user with this email
+                    cur.execute("""
+                        SELECT user_id, username, email_verified
+                        FROM users 
+                        WHERE email = %s
+                    """, (email,))
+                    
+                    user = cur.fetchone()
+                    
+                    if not user:
+                        return {
+                            "success": False,
+                            "error": "Email không tồn tại trong hệ thống"
+                        }
+                    
+                    user_id, username, email_verified = user
+                    
+                    # Check if already verified
+                    if email_verified:
+                        return {
+                            "success": False,
+                            "error": "Email đã được xác nhận. Không cần gửi lại."
+                        }
+                    
+                    # Generate new verification token
+                    verification_token = self._generate_verification_token()
+                    expires_at = datetime.now() + timedelta(hours=24)
+                    
+                    # Update user with new token
+                    cur.execute("""
+                        UPDATE users 
+                        SET email_verification_token = %s,
+                            email_verification_sent_at = %s,
+                            email_verification_expires_at = %s,
+                            updated_at = %s
+                        WHERE user_id = %s
+                    """, (
+                        verification_token, datetime.now(), 
+                        expires_at, datetime.now(), user_id
+                    ))
+                    
+                    conn.commit()
+                    
+                    # Send verification email
+                    email_result = await email_service.send_verification_email(
+                        to_email=email,
+                        verification_token=verification_token,
+                        username=username
+                    )
+                    
+                    if not email_result["success"]:
+                        return {
+                            "success": False,
+                            "error": "Không thể gửi email xác nhận. Vui lòng thử lại sau."
+                        }
+                    
+                    return {
+                        "success": True,
+                        "message": "Email xác nhận đã được gửi lại. Vui lòng kiểm tra hộp thư của bạn.",
+                        "email": email
+                    }
+                    
+            except Exception as e:
+                conn.rollback()
+                raise e
+            finally:
+                conn.close()
+                
+        except Exception as e:
+            print(f"❌ Error in resend_verification_email: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Gửi lại email xác nhận thất bại: {str(e)}"
+            }
+
     async def login_user(self, username: str, password: str):
         """Login a user."""
         conn = self.get_db_conn()
@@ -174,14 +474,14 @@ class UserService:
         
         try:
             with conn.cursor() as cur:
-                # Get user by username
+                # Get user by username including email verification status
                 cur.execute(
                     """
-                    SELECT user_id, username, password_hash, email, full_name, role, is_active, avatar_url
+                    SELECT user_id, username, password_hash, email, full_name, role, is_active, avatar_url, email_verified
                     FROM users
-                    WHERE username = %s
+                    WHERE username = %s OR email = %s
                     """,
-                    (username,)
+                    (username, username)
                 )
                 
                 user = cur.fetchone()
@@ -215,14 +515,15 @@ class UserService:
                 
                 return {
                     "success": True,
-                    "message": "Login successful",
+                    "message": "Đăng nhập thành công",
                     "user": {
                         "user_id": user[0],
                         "username": user[1],
                         "email": user[3],
                         "full_name": user[4],
                         "role": user[5],
-                        "avatar_url": user[7]
+                        "avatar_url": user[7],
+                        "email_verified": user[8]
                     },
                     "token": token
                 }
@@ -888,6 +1189,460 @@ class UserService:
             avatar_url=user_info.get("picture")
         )
     
+    async def _update_pending_registration(
+        self, 
+        email: str, 
+        username: str, 
+        password: str, 
+        full_name: Optional[str],
+        email_service,
+        conn
+    ) -> Dict[str, Any]:
+        """
+        Update existing pending registration with new data.
+        """
+        try:
+            with conn.cursor() as cur:
+                # Generate new verification token
+                verification_token = self._generate_verification_token()
+                hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+                expires_at = datetime.now() + timedelta(hours=24)
+                
+                # Update existing record
+                cur.execute("""
+                    UPDATE users 
+                    SET username = %s, password_hash = %s, full_name = %s,
+                        email_verification_token = %s,
+                        email_verification_sent_at = %s,
+                        email_verification_expires_at = %s,
+                        updated_at = %s
+                    WHERE email = %s AND email_verified = FALSE
+                """, (
+                    username, hashed_password, full_name,
+                    verification_token, datetime.now(), 
+                    expires_at, datetime.now(), email
+                ))
+                
+                conn.commit()
+                
+                # Send verification email
+                email_result = await email_service.send_verification_email(
+                    to_email=email,
+                    verification_token=verification_token,
+                    username=username
+                )
+                
+                return {
+                    "success": True,
+                    "message": "Đăng ký đã được cập nhật! Vui lòng kiểm tra email để xác nhận tài khoản.",
+                    "email": email,
+                    "verification_sent": email_result["success"]
+                }
+                
+        except Exception as e:
+            print(f"❌ Error in _update_pending_registration: {str(e)}")
+            conn.rollback()
+            raise e
+    
+    def _generate_verification_token(self) -> str:
+        """
+        Generate a secure verification token.
+        
+        Returns:
+            Verification token string
+        """
+        import secrets
+        import hashlib
+        
+        # Generate random bytes
+        random_bytes = secrets.token_bytes(32)
+        
+        # Add timestamp for uniqueness
+        timestamp = str(datetime.now().timestamp()).encode()
+        
+        # Create hash
+        token_hash = hashlib.sha256(random_bytes + timestamp).hexdigest()
+        
+        return token_hash
+
+    # =============== EMAIL VERIFICATION FUNCTIONS ===============
+    
+    async def register_user_with_verification(
+        self, 
+        username: str, 
+        email: str, 
+        password: str, 
+        full_name: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Register a new user and send email verification.
+        User account will be created in pending state until email is verified.
+        
+        Args:
+            username: Username
+            email: Email address
+            password: Plain text password
+            full_name: User's full name
+            
+        Returns:
+            Dict with success status and message
+        """
+        try:
+            # Import here to avoid circular imports
+            from app.services.email_service import get_email_service
+            import secrets
+            import hashlib
+            
+            email_service = get_email_service()
+            
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            try:
+                with conn.cursor() as cur:
+                    # Check if username or email already exists
+                    cur.execute("""
+                        SELECT username, email, email_verified 
+                        FROM users 
+                        WHERE username = %s OR email = %s
+                    """, (username, email))
+                    existing_user = cur.fetchone()
+                    
+                    if existing_user:
+                        if existing_user[0] == username:
+                            return {
+                                "success": False,
+                                "error": "Tên đăng nhập đã tồn tại"
+                            }
+                        elif existing_user[1] == email:
+                            if existing_user[2]:  # email_verified = True
+                                return {
+                                    "success": False,
+                                    "error": "Email đã được sử dụng"
+                                }
+                            else:
+                                # Email exists but not verified, update the existing record
+                                return await self._update_pending_registration(
+                                    email, username, password, full_name, email_service, conn
+                                )
+                    
+                    # Generate verification token
+                    verification_token = self._generate_verification_token()
+                    
+                    # Hash password
+                    hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+                    
+                    # Calculate expiration time (24 hours from now)
+                    expires_at = datetime.now() + timedelta(hours=24)
+                    
+                    # Insert new user with email_verified = False
+                    cur.execute("""
+                        INSERT INTO users (
+                            username, email, password_hash, full_name,
+                            email_verified, email_verification_token,
+                            email_verification_sent_at, email_verification_expires_at,
+                            created_at, updated_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (
+                        username, email, hashed_password, full_name,
+                        False, verification_token,
+                        datetime.now(), expires_at,
+                        datetime.now(), datetime.now()
+                    ))
+                    
+                    conn.commit()
+                    
+                    # Send verification email
+                    email_result = await email_service.send_verification_email(
+                        to_email=email,
+                        verification_token=verification_token,
+                        username=username
+                    )
+                    
+                    if not email_result["success"]:
+                        print(f"Failed to send verification email: {email_result.get('error')}")
+                    
+                    return {
+                        "success": True,
+                        "message": "Đăng ký thành công! Vui lòng kiểm tra email để xác nhận tài khoản.",
+                        "email": email,
+                        "verification_sent": email_result["success"],
+                        "note": "Tài khoản sẽ được kích hoạt sau khi xác nhận email"
+                    }
+                    
+            except Exception as e:
+                conn.rollback()
+                raise e
+            finally:
+                conn.close()
+                
+        except Exception as e:
+            print(f"❌ Error in register_user_with_verification: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Đăng ký thất bại: {str(e)}"
+            }
+    
+    async def verify_email(self, verification_token: str) -> Dict[str, Any]:
+        """
+        Verify email address using verification token.
+        
+        Args:
+            verification_token: Email verification token
+            
+        Returns:
+            Dict with success status and user data
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            try:
+                with conn.cursor() as cur:
+                    # Find user with this verification token
+                    cur.execute("""
+                        SELECT user_id, username, email, email_verified, 
+                               email_verification_expires_at
+                        FROM users 
+                        WHERE email_verification_token = %s
+                    """, (verification_token,))
+                    
+                    user = cur.fetchone()
+                    
+                    if not user:
+                        return {
+                            "success": False,
+                            "error": "Token xác nhận không hợp lệ"
+                        }
+                    
+                    user_id, username, email, email_verified, expires_at = user
+                    
+                    # Check if already verified
+                    if email_verified:
+                        return {
+                            "success": False,
+                            "error": "Email đã được xác nhận trước đó"
+                        }
+                    
+                    # Check if token has expired
+                    if datetime.now() > expires_at:
+                        return {
+                            "success": False,
+                            "error": "Token xác nhận đã hết hạn. Vui lòng yêu cầu gửi lại email xác nhận."
+                        }
+                    
+                    # Update user as verified
+                    cur.execute("""
+                        UPDATE users 
+                        SET email_verified = TRUE,
+                            email_verification_token = NULL,
+                            email_verification_sent_at = NULL,
+                            email_verification_expires_at = NULL,
+                            updated_at = %s
+                        WHERE user_id = %s
+                    """, (datetime.now(), user_id))
+                    
+                    conn.commit()
+                    
+                    return {
+                        "success": True,
+                        "message": "Email đã được xác nhận thành công! Tài khoản của bạn đã được kích hoạt.",
+                        "user": {
+                            "user_id": user_id,
+                            "username": username,
+                            "email": email,
+                            "email_verified": True
+                        }
+                    }
+                    
+            except Exception as e:
+                conn.rollback()
+                raise e
+            finally:
+                conn.close()
+                
+        except Exception as e:
+            print(f"❌ Error in verify_email: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Xác nhận email thất bại: {str(e)}"
+            }
+    
+    async def resend_verification_email(self, email: str) -> Dict[str, Any]:
+        """
+        Resend email verification for unverified accounts.
+        
+        Args:
+            email: User's email address
+            
+        Returns:
+            Dict with success status and message
+        """
+        try:
+            # Import here to avoid circular imports
+            from app.services.email_service import get_email_service
+            
+            email_service = get_email_service()
+            
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            try:
+                with conn.cursor() as cur:
+                    # Find user with this email
+                    cur.execute("""
+                        SELECT user_id, username, email_verified
+                        FROM users 
+                        WHERE email = %s
+                    """, (email,))
+                    
+                    user = cur.fetchone()
+                    
+                    if not user:
+                        return {
+                            "success": False,
+                            "error": "Email không tồn tại trong hệ thống"
+                        }
+                    
+                    user_id, username, email_verified = user
+                    
+                    # Check if already verified
+                    if email_verified:
+                        return {
+                            "success": False,
+                            "error": "Email đã được xác nhận. Không cần gửi lại."
+                        }
+                    
+                    # Generate new verification token
+                    verification_token = self._generate_verification_token()
+                    expires_at = datetime.now() + timedelta(hours=24)
+                    
+                    # Update user with new token
+                    cur.execute("""
+                        UPDATE users 
+                        SET email_verification_token = %s,
+                            email_verification_sent_at = %s,
+                            email_verification_expires_at = %s,
+                            updated_at = %s
+                        WHERE user_id = %s
+                    """, (
+                        verification_token, datetime.now(), 
+                        expires_at, datetime.now(), user_id
+                    ))
+                    
+                    conn.commit()
+                    
+                    # Send verification email
+                    email_result = await email_service.send_verification_email(
+                        to_email=email,
+                        verification_token=verification_token,
+                        username=username
+                    )
+                    
+                    if not email_result["success"]:
+                        return {
+                            "success": False,
+                            "error": "Không thể gửi email xác nhận. Vui lòng thử lại sau."
+                        }
+                    
+                    return {
+                        "success": True,
+                        "message": "Email xác nhận đã được gửi lại. Vui lòng kiểm tra hộp thư của bạn.",
+                        "email": email
+                    }
+                    
+            except Exception as e:
+                conn.rollback()
+                raise e
+            finally:
+                conn.close()
+                
+        except Exception as e:
+            print(f"❌ Error in resend_verification_email: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Gửi lại email xác nhận thất bại: {str(e)}"
+            }
+
+    async def _update_pending_registration(
+        self, 
+        email: str, 
+        username: str, 
+        password: str, 
+        full_name: Optional[str],
+        email_service,
+        conn
+    ) -> Dict[str, Any]:
+        """
+        Update existing pending registration with new data.
+        """
+        try:
+            with conn.cursor() as cur:
+                # Generate new verification token
+                verification_token = self._generate_verification_token()
+                hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+                expires_at = datetime.now() + timedelta(hours=24)
+                
+                # Update existing record
+                cur.execute("""
+                    UPDATE users 
+                    SET username = %s, password_hash = %s, full_name = %s,
+                        email_verification_token = %s,
+                        email_verification_sent_at = %s,
+                        email_verification_expires_at = %s,
+                        updated_at = %s
+                    WHERE email = %s AND email_verified = FALSE
+                """, (
+                    username, hashed_password, full_name,
+                    verification_token, datetime.now(), 
+                    expires_at, datetime.now(), email
+                ))
+                
+                conn.commit()
+                
+                # Send verification email
+                email_result = await email_service.send_verification_email(
+                    to_email=email,
+                    verification_token=verification_token,
+                    username=username
+                )
+                
+                return {
+                    "success": True,
+                    "message": "Đăng ký đã được cập nhật! Vui lòng kiểm tra email để xác nhận tài khoản.",
+                    "email": email,
+                    "verification_sent": email_result["success"]
+                }
+                
+        except Exception as e:
+            print(f"❌ Error in _update_pending_registration: {str(e)}")
+            conn.rollback()
+            raise e
+    
+    def _generate_verification_token(self) -> str:
+        """
+        Generate a secure verification token.
+        
+        Returns:
+            Verification token string
+        """
+        import secrets
+        import hashlib
+        
+        # Generate random bytes
+        random_bytes = secrets.token_bytes(32)
+        
+        # Add timestamp for uniqueness
+        timestamp = str(datetime.now().timestamp()).encode()
+        
+        # Create hash
+        token_hash = hashlib.sha256(random_bytes + timestamp).hexdigest()
+        
+        return token_hash
+
     # =============== ADMIN FUNCTIONS ===============
 
     async def get_all_users(self, limit: int = 20, offset: int = 0) -> Dict[str, Any]:

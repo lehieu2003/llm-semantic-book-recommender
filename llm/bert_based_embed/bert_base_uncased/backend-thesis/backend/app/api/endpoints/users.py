@@ -3,6 +3,7 @@ from typing import  Dict
 from pydantic import BaseModel
 from app.services.user_service import UserService, get_user_service
 from app.schemas.user import UserCreate, UserLogin, UserUpdate, User, PasswordChange, Token
+from app.schemas.email_verification import EmailVerificationRequest, ResendVerificationRequest
 from app.utils.file_utils import save_avatar_file, delete_avatar_file
 from app.api.dependencies import get_current_user
 
@@ -14,9 +15,10 @@ async def register_user(
     user_service: UserService = Depends(get_user_service)
 ):
     """
-    Register a new user.
+    Register a new user and send email verification.
+    User account will be created only after email verification.
     """
-    result = await user_service.register_user(
+    result = await user_service.register_user_with_verification(
         username=user_data.username,
         email=user_data.email,
         password=user_data.password,
@@ -45,6 +47,65 @@ async def login_user(
     
     if not result["success"]:
         raise HTTPException(status_code=401, detail=result["error"])
+    
+    return result
+
+@router.post("/verify-email", response_model=Dict)
+async def verify_email(
+    verification_data: EmailVerificationRequest = Body(...),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Verify email address using verification token.
+    This will complete the user registration process.
+    """
+    result = await user_service.verify_email(verification_token=verification_data.token)
+    
+    if not result["success"]:
+        if "invalid" in result.get("error", "") or "expired" in result.get("error", ""):
+            raise HTTPException(status_code=400, detail=result["error"])
+        if "already verified" in result.get("error", ""):
+            raise HTTPException(status_code=400, detail=result["error"])
+        raise HTTPException(status_code=500, detail=result["error"])
+    
+    return result
+
+@router.get("/verify-email/{token}", response_model=Dict)
+async def verify_email_get(
+    token: str,
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Verify email address using verification token from URL.
+    This endpoint is used when users click on the verification link in their email.
+    """
+    result = await user_service.verify_email(verification_token=token)
+    
+    if not result["success"]:
+        if "invalid" in result.get("error", "") or "expired" in result.get("error", ""):
+            raise HTTPException(status_code=400, detail=result["error"])
+        if "already verified" in result.get("error", ""):
+            raise HTTPException(status_code=400, detail=result["error"])
+        raise HTTPException(status_code=500, detail=result["error"])
+    
+    return result
+
+@router.post("/resend-verification", response_model=Dict)
+async def resend_verification_email(
+    resend_data: ResendVerificationRequest = Body(...),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Resend email verification for unverified accounts.
+    """
+    result = await user_service.resend_verification_email(email=resend_data.email)
+    
+    if not result["success"]:
+        if "not found" in result.get("error", ""):
+            raise HTTPException(status_code=404, detail=result["error"])
+        if "already verified" in result.get("error", ""):
+            raise HTTPException(status_code=400, detail=result["error"])
+        raise HTTPException(status_code=500, detail=result["error"])
     
     return result
 
