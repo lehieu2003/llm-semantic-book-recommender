@@ -1,18 +1,26 @@
 from fastapi import APIRouter, Depends, Query, HTTPException, Path
 from typing import Optional, List
 import re
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from app.core.database import get_db_session
+from app.models.entity import Book
 from app.schemas.recommendation import (
     ContentBasedResponse,
     CollaborativeResponse,
     HybridRecommendationResponse,
     BookRecommendationItem
 )
+from app.services.behavior_colab import get_books_from_similar_users, get_similar_users_from_db
 from app.services.content_based_service import ContentBasedFilteringService, get_content_based_service
 from app.services.collaborative_service import CollaborativeFilteringService, get_collaborative_service
 from app.services.hybrid_recommendation_service import HybridRecommendationService, get_hybrid_recommendation_service
 from app.api.dependencies import get_current_user
 from app.schemas.user import User
 from uuid import UUID
+
+from app.services.user_book_interaction import average_embedding, get_similar_books, get_top_books_for_user, get_top_books_for_user_with_embedding
 
 def validate_isbn13(isbn13: str) -> str:
     """Validate ISBN13 format."""
@@ -352,3 +360,68 @@ async def get_rating_matrix(
     await collaborative_service.log_user_item_matrix(max_users=max_users, max_items=max_items)
     return {"message": "Rating matrix logged. Check server logs for details."}
 
+
+@router.get("/recent-behavior", response_model=List[dict]) 
+async def get_recent_behavior(
+    limit: int = Query(10, ge=1, le=50, description="Number of recent behavior to return"),
+    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session)
+):
+    """
+    Get recent behavior for a user.
+    """
+    top_books = get_top_books_for_user_with_embedding(db, str(current_user['user_id']), limit)
+    ids = [b.isbn13 for b in top_books]
+    embeddings = [b.embedding for b in top_books]
+    avg = average_embedding(top_books)
+    similar_books = get_similar_books(db, avg, limit)
+    # todo: filter out books that are already in the top books
+    return similar_books
+
+@router.get("/similar-behavior", response_model=List[dict])
+# todo: fix cold start issue
+async def get_similar_behavior(
+    user_id: UUID,
+    limit: int = Query(10, ge=1, le=50, description="Number of similar behavior to return"),
+    db: Session = Depends(get_db_session)
+):
+    """
+    Get similar behavior for a user.
+    """
+    similar_users = get_similar_users_from_db(db, user_id, top_k=20)
+    if not similar_users:
+        print(f"No similar users found for {user_id}")
+        return []
+    recommended_books = get_books_from_similar_users(
+        db,
+        similar_users,
+        user_id,
+        min_score=5.0
+    )
+    if not recommended_books:
+        print("No recommendations from similar users")
+        return []
+
+    top_book_ids = [book_id for book_id, _ in recommended_books[:limit]]
+    books = db.execute(
+        select(Book)
+        .where(Book.isbn13.in_(top_book_ids))
+    ).scalars().all()
+    book_map = {str(b.isbn13): b for b in books}
+    results = []
+    for book_id, score in recommended_books[:limit]:
+        if book_id in book_map:
+            book = book_map[book_id]
+            results.append({
+                "isbn13": book.isbn13,
+                "title": book.title,
+                "authors": book.authors,
+                "thumbnail": book.thumbnail,
+                "categories": book.categories,
+                "average_rating": book.average_rating,
+                "recommendation_score": round(score, 2),
+                "recommendation_type": "collaborative"
+            })
+    
+    return results
