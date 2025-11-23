@@ -530,7 +530,7 @@ class CollaborativeFilteringService:
             async with get_db_connection() as conn:
                 async with conn.cursor() as cur:
                     # Batch insert for much better performance
-                    batch_size = 1000
+                    batch_size = 100
                     batch_data = []
                     insert_count = 0
                     
@@ -684,7 +684,7 @@ class CollaborativeFilteringService:
                     
                     logger.info("[USER-STEP 5.1] Inserting user similarities with batch processing...")
                     # Batch insert for performance
-                    batch_size = 1000
+                    batch_size = 100
                     batch_data = []
                     insert_count = 0
                     
