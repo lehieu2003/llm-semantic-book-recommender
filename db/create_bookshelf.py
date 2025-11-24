@@ -40,8 +40,7 @@ def create_bookshelf_table():
             isbn13 VARCHAR(13) NOT NULL,
             status VARCHAR(20) DEFAULT 'want_to_read' CHECK (status IN ('want_to_read', 'currently_reading', 'read')),
             progress INTEGER DEFAULT 0,
-            notes TEXT,
-            personal_rating REAL,
+
             date_started TIMESTAMP WITH TIME ZONE,
             date_finished TIMESTAMP WITH TIME ZONE,
             added_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,

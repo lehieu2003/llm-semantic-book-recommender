@@ -102,13 +102,14 @@ async def update_bookshelf_item(
     The user_id is automatically extracted from the authentication token.
     """
     user_id = current_user.get("user_id")
-    result = await bookshelf_service.update_bookshelf_item(
-        user_id=user_id,
-        isbn13=isbn13,
-        status=item_data.status,
-        notes=item_data.notes,
-        personal_rating=item_data.rating
-    )
+    
+    # Build update parameters only with provided fields
+    update_params = {"user_id": user_id, "isbn13": isbn13}
+    if item_data.status is not None:
+        update_params["status"] = item_data.status
+
+    
+    result = await bookshelf_service.update_bookshelf_item(**update_params)
     
     if not result["success"]:
         if result.get("error") == "Book not found in bookshelf":

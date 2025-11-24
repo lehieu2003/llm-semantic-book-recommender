@@ -41,7 +41,11 @@ class User(Base):
     full_name: Mapped[Optional[str]] = mapped_column(String)
     avatar_url: Mapped[Optional[str]] = mapped_column(String)
     personal: Mapped[Optional[str]] = mapped_column(Text)
-    role: Mapped[Optional[UserRole]] = mapped_column(SQLEnum(UserRole))
+    # role: Mapped[Optional[UserRole]] = mapped_column(SQLEnum(UserRole))
+    role: Mapped[Optional[str]] = mapped_column(
+        String(50),    # hoặc Text()
+        default="user"
+    )
     provider: Mapped[Optional[str]] = mapped_column(String)
     provider_id: Mapped[Optional[str]] = mapped_column(String)
     is_active: Mapped[Optional[bool]] = mapped_column(Boolean, default=True)
@@ -275,7 +279,11 @@ class ConversationMember(Base):
     id: Mapped[str] = mapped_column(PGUUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
     conversation_id: Mapped[str] = mapped_column(PGUUID(as_uuid=False), ForeignKey("chat_conversations.id"), nullable=False)
     user_id: Mapped[str] = mapped_column(PGUUID(as_uuid=False), ForeignKey("users.user_id"), nullable=False)
-    role: Mapped[ConversationRole] = mapped_column(SQLEnum(ConversationRole), default=ConversationRole.MEMBER)
+    # role: Mapped[ConversationRole] = mapped_column(SQLEnum(ConversationRole), default=ConversationRole.MEMBER)
+    role: Mapped[str] = mapped_column(
+        String(50),    # hoặc Text()
+        default="member"
+    )
     joined_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     last_read_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP(timezone=True))
 
