@@ -497,6 +497,15 @@ class UserService:
                 if not bcrypt.checkpw(password.encode('utf-8'), user[2].encode('utf-8')):
                     return {"success": False, "error": "Invalid username or password"}
                 
+                # Check if email is verified
+                if not user[8]:  # email_verified = False
+                    return {
+                        "success": False, 
+                        "error": "Vui lòng xác nhận email trước khi đăng nhập. Kiểm tra hộp thư của bạn.",
+                        "email_verified": False,
+                        "email": user[3]  # Return email so Frontend can show resend option
+                    }
+                
                 # Update last login
                 cur.execute(
                     "UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE user_id = %s",

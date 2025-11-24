@@ -76,7 +76,7 @@ async def startup_db_client():
     
     # Create SQLAlchemy tables
     logger.info("📊 Creating SQLAlchemy tables...")
-    Base.metadata.create_all(bind=engine)
+    # Base.metadata.create_all(bind=engine)
     
     # Initialize database
     logger.info("📊 Initializing database...")
