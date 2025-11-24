@@ -15,7 +15,6 @@ from app.schemas.recommendation import (
 from app.services.behavior_colab import get_books_from_similar_users, get_similar_users_from_db
 from app.services.content_based_service import ContentBasedFilteringService, get_content_based_service
 from app.services.collaborative_service import CollaborativeFilteringService, get_collaborative_service
-from app.services.hybrid_recommendation_service import HybridRecommendationService, get_hybrid_recommendation_service
 from app.api.dependencies import get_current_user
 from app.schemas.user import User
 from uuid import UUID
@@ -34,9 +33,9 @@ router = APIRouter()
 async def get_content_based_recommendations(
     isbn13: str = Path(..., description="The ISBN13 of the book"),
     limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
-    author_weight: float = Query(1.0, ge=0, le=5, description="Weight for author similarity"),
-    category_weight: float = Query(2.0, ge=0, le=5, description="Weight for category similarity"),
-    emotion_weight: float = Query(3.0, ge=0, le=5, description="Weight for emotional content similarity"),
+    author_weight: float = Query(1.0, ge=1, le=5, description="Weight for author similarity"),
+    category_weight: float = Query(2.0, ge=1, le=5, description="Weight for category similarity"),
+    emotion_weight: float = Query(3.0, ge=1, le=5, description="Weight for emotional content similarity"),
     content_service: ContentBasedFilteringService = Depends(get_content_based_service)
 ):
     """
@@ -225,83 +224,6 @@ async def get_user_collaborative_recommendations(
         ))
     
     return CollaborativeResponse(
-        success=True,
-        similar_books=recommendation_items
-    )
-
-@router.get("/hybrid/book/{isbn13}", response_model=HybridRecommendationResponse)
-async def get_hybrid_book_recommendations(
-    isbn13: str = Path(..., description="The ISBN13 of the book"),
-    limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
-    content_weight: float = Query(1.0, ge=0, le=5, description="Weight for content-based recommendations"),
-    collaborative_weight: float = Query(1.0, ge=0, le=5, description="Weight for collaborative recommendations"),
-    emotion_weight: float = Query(0.5, ge=0, le=5, description="Weight for emotion-based matching"),
-    hybrid_service: HybridRecommendationService = Depends(get_hybrid_recommendation_service)
-):
-    """
-    Get hybrid recommendations for a specific book combining multiple approaches.
-    """
-    # Validate ISBN13 format
-    validated_isbn13 = validate_isbn13(isbn13)
-    
-    return await hybrid_service.get_hybrid_recommendations_for_book(
-        isbn13=validated_isbn13,
-        limit=limit,
-        content_weight=content_weight,
-        collaborative_weight=collaborative_weight,
-        emotion_weight=emotion_weight
-    )
-
-@router.get("/hybrid/user", response_model=HybridRecommendationResponse)
-async def get_hybrid_user_recommendations(
-    limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
-    content_weight: float = Query(1.0, ge=0, le=5, description="Weight for content-based recommendations"),
-    collaborative_weight: float = Query(1.5, ge=0, le=5, description="Weight for collaborative recommendations"),
-    semantic_weight: float = Query(0.5, ge=0, le=5, description="Weight for semantic recommendations"),
-    hybrid_service: HybridRecommendationService = Depends(get_hybrid_recommendation_service),
-    current_user: User = Depends(get_current_user)
-):
-    """
-    Get personalized hybrid recommendations for the current user.
-    """
-    recommendations = await hybrid_service.get_personalized_hybrid_recommendations(
-        user_id=str(current_user['user_id']),
-        limit=limit,
-        content_weight=content_weight,
-        collaborative_weight=collaborative_weight,
-        semantic_weight=semantic_weight
-    )
-    
-    if not recommendations:
-        return HybridRecommendationResponse(
-            success=False,
-            error="No recommendations found or insufficient user data",
-            similar_books=[]
-        )
-    
-    # Convert to BookRecommendationItem list
-    recommendation_items = []
-    for book in recommendations:
-        categories_list = None
-        if book.get('categories'):
-            categories_list = [cat.strip() for cat in book['categories'].split(',')]
-            
-        recommendation_items.append(BookRecommendationItem(
-            isbn13=book['isbn13'],
-            title=book['title'],
-            author=book['authors'],
-            image_url=book['thumbnail'],
-            categories=categories_list,
-            rating=book.get('average_rating'),
-            similarity_score=book['similarity_score'],
-            source="hybrid-personalized",
-            content_score=book['content_score'],
-            collaborative_score=book['collaborative_score'],
-            is_content_based=book['content_score'] > 0,
-            is_collaborative=book['collaborative_score'] > 0
-        ))
-    
-    return HybridRecommendationResponse(
         success=True,
         similar_books=recommendation_items
     )

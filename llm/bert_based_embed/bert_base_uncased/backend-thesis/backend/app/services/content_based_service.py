@@ -175,7 +175,7 @@ class ContentBasedFilteringService:
         self, user_id: str, limit: int = 10, 
     ) -> List[Dict[str, Any]]:
         """
-        Get personalized book recommendations for a user based on their reading history.
+        Get personalized book recommendations for a user based on their favorites.
         
         Args:
             user_id: The ID of the user
@@ -256,72 +256,6 @@ class ContentBasedFilteringService:
         avg_vector = np.mean(embeddings_array, axis=0)
         return avg_vector.tolist()
 
-    def _calculate_user_profile(self, user_books, book_features):
-        """
-        Calculate user profile based on weighted average of book features.
-        
-        Args:
-            user_books: List of user's rated books with ratings
-            book_features: Dictionary mapping ISBN13 to book features
-            
-        Returns:
-            User profile as dictionary of feature vectors
-        """
-        try:
-            # Initialize profile vectors
-            author_vectors = []
-            category_vectors = []
-            emotion_vectors = []
-            weights = []
-            
-            # Add features from each rated book
-            for book in user_books:
-                isbn13 = book['isbn13']
-                rating = book['rating']
-                
-                if isbn13 in book_features:
-                    features = book_features[isbn13]
-                    
-                    # Use rating as weight (normalized to [0, 1])
-                    weight = (rating - 1) / 4  # Assuming ratings range from 1 to 5
-                    
-                    author_vectors.append(features['author_vector'])
-                    category_vectors.append(features['category_vector'])
-                    emotion_vectors.append(features['emotion_vector'])
-                    weights.append(weight)
-            
-            if not weights:
-                return None
-                
-            # Convert to numpy arrays
-            author_vectors = np.array(author_vectors)
-            category_vectors = np.array(category_vectors)
-            emotion_vectors = np.array(emotion_vectors)
-            weights = np.array(weights).reshape(-1, 1)  # reshape for broadcasting
-            
-            # Calculate weighted averages
-            weighted_author = np.sum(author_vectors * weights, axis=0) / np.sum(weights)
-            weighted_category = np.sum(category_vectors * weights, axis=0) / np.sum(weights)
-            weighted_emotion = np.sum(emotion_vectors * weights, axis=0) / np.sum(weights)
-            
-            # Ensure normalized vectors
-            if np.sum(weighted_author) > 0:
-                weighted_author = weighted_author / np.sum(weighted_author)
-            if np.sum(weighted_category) > 0:
-                weighted_category = weighted_category / np.sum(weighted_category)
-            if np.sum(weighted_emotion) > 0:
-                weighted_emotion = weighted_emotion / np.sum(weighted_emotion)
-            
-            return {
-                "author_vector": weighted_author,
-                "category_vector": weighted_category,
-                "emotion_vector": weighted_emotion
-            }
-            
-        except Exception as e:
-            logger.error(f"Error calculating user profile: {str(e)}")
-            return None
-    
     def _cosine_similarity(self, vec1, vec2):
         """
         Calculate cosine similarity between two vectors.

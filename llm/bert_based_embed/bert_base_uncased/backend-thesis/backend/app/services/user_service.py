@@ -515,7 +515,7 @@ class UserService:
                 
                 return {
                     "success": True,
-                    "message": "Đăng nhập thành công",
+                    "message": "Login successful",
                     "user": {
                         "user_id": user[0],
                         "username": user[1],

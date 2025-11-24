@@ -152,6 +152,7 @@ def extract_and_store_book_features():
             # Process books in batches
             for i in range(0, len(all_books), batch_size):
                 batch = all_books[i:i+batch_size]
+                batch_data = []
                 
                 for book in batch:
                     isbn13 = book[0]
@@ -179,9 +180,9 @@ def extract_and_store_book_features():
                     
                     # Create emotion vector (normalized)
                     emotion_vector = np.zeros(7)
-                    for i, emotion in enumerate(emotions):
+                    for j, emotion in enumerate(emotions):
                         if emotion is not None:
-                            emotion_vector[i] = emotion
+                            emotion_vector[j] = emotion
                     
                     # If sum is 0, add a small value to neutral to avoid division by zero
                     if np.sum(emotion_vector) == 0:
@@ -194,21 +195,8 @@ def extract_and_store_book_features():
                     published_year_norm = ((published_year - min_year) / year_range) if published_year else None
                     num_pages_norm = ((num_pages - min_pages) / pages_range) if num_pages else None
                     
-                    # Store in database
-                    cur.execute("""
-                        INSERT INTO book_features (
-                            isbn13, author_vector, category_vector, emotion_vector,
-                            published_year_norm, num_pages_norm, created_at, updated_at
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                        ON CONFLICT (isbn13) DO UPDATE SET
-                            author_vector = EXCLUDED.author_vector,
-                            category_vector = EXCLUDED.category_vector,
-                            emotion_vector = EXCLUDED.emotion_vector,
-                            published_year_norm = EXCLUDED.published_year_norm,
-                            num_pages_norm = EXCLUDED.num_pages_norm,
-                            updated_at = EXCLUDED.updated_at
-                    """, (
+                    # Add to batch data
+                    batch_data.append((
                         isbn13,
                         author_vector.tolist(),
                         category_vector.tolist(),
@@ -218,6 +206,22 @@ def extract_and_store_book_features():
                         datetime.now(),
                         datetime.now()
                     ))
+                
+                # Execute batch insert
+                cur.executemany("""
+                    INSERT INTO book_features (
+                        isbn13, author_vector, category_vector, emotion_vector,
+                        published_year_norm, num_pages_norm, created_at, updated_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (isbn13) DO UPDATE SET
+                        author_vector = EXCLUDED.author_vector,
+                        category_vector = EXCLUDED.category_vector,
+                        emotion_vector = EXCLUDED.emotion_vector,
+                        published_year_norm = EXCLUDED.published_year_norm,
+                        num_pages_norm = EXCLUDED.num_pages_norm,
+                        updated_at = EXCLUDED.updated_at
+                """, batch_data)
                 
                 conn.commit()
                 processed += len(batch)
