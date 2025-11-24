@@ -31,7 +31,7 @@ def search_users(
     """
     # Build base query
     search_query = db.query(User).filter(
-        User.id != current_user_id,  # Exclude current user
+        User.user_id != current_user_id,  # Exclude current user
         User.is_active == True  # Only active users
     )
     
@@ -55,13 +55,13 @@ def search_users(
         # Check connection status
         connection = db.query(UserConnection).filter(
             or_(
-                and_(UserConnection.user_id == current_user_id, UserConnection.connected_user_id == user.id),
-                and_(UserConnection.user_id == user.id, UserConnection.connected_user_id == current_user_id)
+                and_(UserConnection.user_id == current_user_id, UserConnection.connected_user_id == user.user_id),
+                and_(UserConnection.user_id == user.user_id, UserConnection.connected_user_id == current_user_id)
             )
         ).first()
         
         user_dict = {
-            "id": str(user.id),
+            "id": str(user.user_id),
             "username": user.username,
             "email": user.email,
             "full_name": user.full_name,
@@ -79,12 +79,12 @@ def search_users(
 
 def get_user_by_id(db: Session, user_id: UUID) -> Optional[Dict[str, Any]]:
     """Get user details by ID"""
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.user_id == user_id).first()
     if not user:
         return None
     
     return {
-        "id": str(user.id),
+        "id": str(user.user_id),
         "username": user.username,
         "email": user.email,
         "full_name": user.full_name,
@@ -110,15 +110,15 @@ def get_suggested_users(db: Session, current_user_id: UUID, limit: int = 10) -> 
     
     # Find users not in connections and not the current user
     suggested_users = db.query(User).filter(
-        User.id != current_user_id,
+        User.user_id != current_user_id,
         User.is_active == True,
-        ~User.id.in_(connected_user_ids)
+        ~User.user_id.in_(connected_user_ids)
     ).limit(limit).all()
     
     result = []
     for user in suggested_users:
         user_dict = {
-            "id": str(user.id),
+            "id": str(user.user_id),
             "username": user.username,
             "email": user.email,
             "full_name": user.full_name,
@@ -254,7 +254,7 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
             "updated_at": conn.updated_at.isoformat() if conn.updated_at else None,
             # Add the "other user" info
             "other_user": {
-                "id": str(other_user.id),
+                "id": str(other_user.user_id),
                 "username": other_user.username,
                 "email": other_user.email,
                 "full_name": other_user.full_name,
@@ -263,14 +263,14 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
             "other_user_relation": other_user_relation,
             # Keep original fields for backward compatibility
             "user": {
-                "id": str(initiator.id),
+                "id": str(initiator.user_id),
                 "username": initiator.username,
                 "email": initiator.email,
                 "full_name": initiator.full_name,
                 "avatar_url": initiator.avatar_url
             } if initiator else None,
             "connected_user": {
-                "id": str(target.id),
+                "id": str(target.user_id),
                 "username": target.username,
                 "email": target.email,
                 "full_name": target.full_name,
