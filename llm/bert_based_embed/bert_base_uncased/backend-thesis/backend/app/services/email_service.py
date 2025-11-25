@@ -34,7 +34,7 @@ class EmailService:
             Dict with success status and message
         """
         try:
-            verification_url = f"{self.base_url}/api/users/verify-email/{verification_token}"
+            verification_url = f"{self.base_url}/api/v1/users/verify-email/{verification_token}"
             
             subject = "Xác nhận địa chỉ email của bạn - Book Recommender"
             

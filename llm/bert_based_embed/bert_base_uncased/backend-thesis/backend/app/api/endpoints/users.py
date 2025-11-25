@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Body, File, UploadFile, Form, Response
+from fastapi.responses import RedirectResponse
 from typing import  Dict
 from pydantic import BaseModel
 from app.services.user_service import UserService, get_user_service
@@ -70,7 +71,7 @@ async def verify_email(
     
     return result
 
-@router.get("/verify-email/{token}", response_model=Dict)
+@router.get("/verify-email/{token}")
 async def verify_email_get(
     token: str,
     user_service: UserService = Depends(get_user_service)
@@ -78,17 +79,26 @@ async def verify_email_get(
     """
     Verify email address using verification token from URL.
     This endpoint is used when users click on the verification link in their email.
+    Redirects to frontend with success or error status.
     """
     result = await user_service.verify_email(verification_token=token)
     
-    if not result["success"]:
-        if "invalid" in result.get("error", "") or "expired" in result.get("error", ""):
-            raise HTTPException(status_code=400, detail=result["error"])
-        if "already verified" in result.get("error", ""):
-            raise HTTPException(status_code=400, detail=result["error"])
-        raise HTTPException(status_code=500, detail=result["error"])
+    frontend_url = "http://localhost:5173/verify-email-callback"
     
-    return result
+    if not result["success"]:
+        error_message = result.get("error", "Unknown error")
+        # Redirect to frontend with error status
+        return RedirectResponse(
+            url=f"{frontend_url}?status=error&message={error_message}",
+            status_code=302
+        )
+    
+    # Redirect to frontend with success status and token
+    token = result.get("token", "")
+    return RedirectResponse(
+        url=f"{frontend_url}?status=success&token={token}",
+        status_code=302
+    )
 
 @router.post("/resend-verification", response_model=Dict)
 async def resend_verification_email(

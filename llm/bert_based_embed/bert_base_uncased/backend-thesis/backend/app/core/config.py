@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     
     # Server settings
     BASE_URL: str = "http://localhost:8000"
+    FRONTEND_URL: str = "http://localhost:5173"
     
     # BERT model configuration
     BERT_MODEL_NAME: str = "intfloat/multilingual-e5-large" 
