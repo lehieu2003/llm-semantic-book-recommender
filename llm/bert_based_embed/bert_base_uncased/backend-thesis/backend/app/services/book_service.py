@@ -660,11 +660,13 @@ class BookService:
                 total_books = cur.fetchone()[0]
                 
                 # Get average rating
-                cur.execute("SELECT AVG(average_rating) FROM books WHERE average_rating IS NOT NULL")
-                avg_rating = cur.fetchone()[0]
+                # cur.execute("SELECT AVG(average_rating) FROM books WHERE average_rating IS NOT NULL")
+                cur.execute("SELECT COUNT(*) FROM users")
+                total_users = cur.fetchone()[0]
                 
                 # Get total ratings count
-                cur.execute("SELECT SUM(ratings_count) FROM books WHERE ratings_count IS NOT NULL")
+                # cur.execute("SELECT SUM(ratings_count) FROM books WHERE ratings_count IS NOT NULL")
+                cur.execute("SELECT COUNT(*) FROM ratings")
                 total_ratings = cur.fetchone()[0]
                 
                 # Get total authors (approximate)
@@ -675,7 +677,7 @@ class BookService:
                     "success": True,
                     "stats": {
                         "total_books": total_books or 0,
-                        "average_rating": round(float(avg_rating), 2) if avg_rating else 0.0,
+                        "total_users": total_users or 0,
                         "total_ratings": total_ratings or 0,
                         "total_authors": total_authors or 0
                     }
