@@ -5,14 +5,15 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
 from app.models.entity import (
+    User,
     UserConnection, 
     ChatConversation, 
     ConversationMember, 
     ChatMessage,
     BookShare,
+    Book,
     ConversationRole
 )
-from app.models.entity import User
 from app.schemas import user_chat as schemas
 
 
@@ -590,6 +591,7 @@ def create_message(db: Session, user_id: UUID, conversation_id: UUID, message_da
         book_share = BookShare(
             message_id=message.id,
             book_id=message_data.book_id,
+            shared_by_user_id=user_id,
             comment=message_data.book_comment
         )
         db.add(book_share)
@@ -617,8 +619,7 @@ def get_conversation_messages(
         ChatMessage.conversation_id == conversation_id,
         ChatMessage.is_deleted == False
     ).options(
-        joinedload(ChatMessage.sender),
-        joinedload(ChatMessage.shared_book).joinedload(BookShare.book)
+        joinedload(ChatMessage.sender)
     )
     
     if before_id:
@@ -631,6 +632,26 @@ def get_conversation_messages(
     # Convert to dict with is_from_current_user field
     result = []
     for message in messages:
+        # Query book shares separately for this message
+        book_share = db.query(BookShare).filter(
+            BookShare.message_id == message.id
+        ).options(joinedload(BookShare.book)).first()
+        
+        book_share_info = None
+        if book_share and book_share.book:
+            book_share_info = {
+                "book": {
+                    "isbn13": book_share.book.isbn13,
+                    "title": book_share.book.title,
+                    "authors": book_share.book.authors,
+                    "thumbnail": book_share.book.thumbnail,
+                    "average_rating": book_share.book.average_rating,
+                    "description": book_share.book.description,
+                    "categories": book_share.book.categories,
+                    "simple_categories": book_share.book.simple_categories
+                },
+                "comment": book_share.comment
+            }
         message_dict = {
             "id": str(message.id),
             "conversation_id": str(message.conversation_id),
@@ -642,27 +663,15 @@ def get_conversation_messages(
             "updated_at": message.updated_at.isoformat() if message.updated_at else None,
             "is_from_current_user": message.sender_id == current_user_id,  # Key field for frontend
             "sender": {
-                "id": str(message.sender.id),
+                "id": str(message.sender.user_id),
                 "username": message.sender.username,
                 "email": message.sender.email,
                 "full_name": message.sender.full_name,
                 "avatar_url": message.sender.avatar_url,
-                "role": message.sender.role.value if message.sender.role else None,
+                "role": message.sender.role if message.sender.role else None,
                 "is_active": message.sender.is_active
             } if message.sender else None,
-            "shared_book": {
-                # need to customize the book share representation remove id, book_id, commment fields   
-                "id": str(message.shared_book.id),
-                "book_id": message.shared_book.book_id,
-                "comment": message.shared_book.comment,
-                "book": {
-                    "isbn13": message.shared_book.book.isbn13,
-                    "title": message.shared_book.book.title,
-                    "authors": message.shared_book.book.authors,
-                    "thumbnail": message.shared_book.book.thumbnail,
-                    "average_rating": message.shared_book.book.average_rating
-                } if message.shared_book.book else None
-            } if message.shared_book else None
+            "book_shares": book_share_info
         }
         result.append(message_dict)
     

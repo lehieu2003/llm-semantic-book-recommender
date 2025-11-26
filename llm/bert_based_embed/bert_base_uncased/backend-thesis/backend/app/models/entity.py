@@ -107,7 +107,7 @@ class Book(Base):
     book_embedding: Mapped[Optional["BookEmbedding"]] = relationship(back_populates="book", uselist=False)
     similarities_1: Mapped[List["ItemSimilarity"]] = relationship(foreign_keys="ItemSimilarity.isbn13_1", back_populates="book_1")
     similarities_2: Mapped[List["ItemSimilarity"]] = relationship(foreign_keys="ItemSimilarity.isbn13_2", back_populates="book_2")
-    book_shares: Mapped[List["BookShare"]] = relationship(back_populates="book")
+    book_shares: Mapped[List["BookShare"]] = relationship("BookShare", back_populates="book")
 
 
 class BookFeature(Base):
@@ -270,7 +270,7 @@ class ChatMessage(Base):
     # Relationships
     conversation: Mapped["ChatConversation"] = relationship(back_populates="messages")
     sender: Mapped["User"] = relationship(foreign_keys=[sender_id], back_populates="chat_messages")
-    book_shares: Mapped[List["BookShare"]] = relationship(back_populates="message")
+    book_shares: Mapped[List["BookShare"]] = relationship("BookShare", back_populates="message", cascade="all, delete-orphan")
 
 
 class ConversationMember(Base):
@@ -303,9 +303,9 @@ class BookShare(Base):
     created_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
     # Relationships
-    message: Mapped["ChatMessage"] = relationship(back_populates="book_shares")
-    book: Mapped["Book"] = relationship(back_populates="book_shares")
-    shared_by_user: Mapped[Optional["User"]] = relationship(back_populates="book_shares")
+    message: Mapped["ChatMessage"] = relationship("ChatMessage", back_populates="book_shares")
+    book: Mapped["Book"] = relationship("Book", back_populates="book_shares")
+    shared_by_user: Mapped[Optional["User"]] = relationship("User", back_populates="book_shares")
 
 
 class UserConnection(Base):
