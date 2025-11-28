@@ -298,14 +298,14 @@ class BookShare(Base):
     id: Mapped[str] = mapped_column(PGUUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
     message_id: Mapped[str] = mapped_column(PGUUID(as_uuid=False), ForeignKey("chat_messages.id"), nullable=False)
     book_id: Mapped[str] = mapped_column(String, ForeignKey("books.isbn13"), nullable=False)
-    shared_by_user_id: Mapped[Optional[str]] = mapped_column(PGUUID(as_uuid=False), ForeignKey("users.user_id"))
+    shared_by_user_id: Mapped[str] = mapped_column(PGUUID(as_uuid=False), ForeignKey("users.user_id"), nullable=False)
     comment: Mapped[Optional[str]] = mapped_column(Text)
-    created_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
 
     # Relationships
     message: Mapped["ChatMessage"] = relationship("ChatMessage", back_populates="book_shares")
     book: Mapped["Book"] = relationship("Book", back_populates="book_shares")
-    shared_by_user: Mapped[Optional["User"]] = relationship("User", back_populates="book_shares")
+    shared_by_user: Mapped["User"] = relationship("User", back_populates="book_shares")
 
 
 class UserConnection(Base):

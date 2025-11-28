@@ -111,7 +111,7 @@ class ChatMessage(ChatMessageBase):
     is_edited: bool = False
     is_deleted: bool = False
     sender: Optional["User"] = None  # Will be populated from user.py schema
-    book_shares: Optional["BookShare"] = None
+    book_shares: List["BookShare"] = []  # Will be populated from book.py schema
 
     class Config:
         from_attributes = True

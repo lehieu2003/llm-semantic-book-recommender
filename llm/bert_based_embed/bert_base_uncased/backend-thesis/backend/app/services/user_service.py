@@ -7,11 +7,17 @@ import uuid
 import secrets
 import string
 import httpx
+import random
+import bcrypt
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List
 from urllib.parse import urlencode
+import secrets
 from .mail import send_email
 from app.core.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 import os
 import psycopg
 import bcrypt
@@ -20,6 +26,7 @@ import secrets
 import hashlib
 import httpx
 import string
+from app.services.email_service import get_email_service
 
 # JWT configuration
 JWT_SECRET = os.getenv("JWT_SECRET")
@@ -174,19 +181,7 @@ class UserService:
         finally:
             conn.close()
     
-    async def _cleanup_pending_registration(self, conn, email: str, username: str):
-        """Clean up any existing pending registrations to avoid duplicates."""
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "DELETE FROM pending_registrations WHERE email = %s OR username = %s",
-                    (email, username)
-                )
-                conn.commit()
-        except Exception as e:
-            print(f"Warning: Could not cleanup pending registrations: {e}")
-
-    async def register_user_with_verification(
+    async def register(
         self, 
         username: str, 
         email: str, 
@@ -194,8 +189,8 @@ class UserService:
         full_name: Optional[str] = None
     ) -> Dict[str, Any]:
         """
-        Register a new user and send email verification.
-        User account will be created in pending state until email is verified.
+        Register a new user and send OTP for verification.
+        User account will be created in pending state until OTP is verified.
         
         Args:
             username: Username
@@ -207,315 +202,48 @@ class UserService:
             Dict with success status and message
         """
         try:
-            # Import here to avoid circular imports
-            from app.services.email_service import get_email_service
-            import secrets
-            import hashlib
-            
-            email_service = get_email_service()
-            
             conn = self.get_db_conn()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
             try:
                 with conn.cursor() as cur:
-                    # Check if username or email already exists
-                    cur.execute("""
-                        SELECT username, email, email_verified 
-                        FROM users 
-                        WHERE username = %s OR email = %s
-                    """, (username, email))
-                    existing_user = cur.fetchone()
-                    
-                    if existing_user:
-                        if existing_user[0] == username:
-                            return {
-                                "success": False,
-                                "error": "Username already exists"
-                            }
-                        elif existing_user[1] == email:
-                            if existing_user[2]:  # email_verified = True
-                                return {
-                                    "success": False,
-                                    "error": "Email already in use"
-                                }
-                            else:
-                                # Email exists but not verified, update the existing record
-                                return await self._update_pending_registration(
-                                    email, username, password, full_name, email_service, conn
-                                )
-                                
-                    
-                    # Generate verification token
-                    verification_token = self._generate_verification_token()
-                    
-                    # Hash password
-                    hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-                    
-                    # Calculate expiration time (24 hours from now)
-                    expires_at = datetime.now() + timedelta(hours=24)
-                    
-                    # Insert into pending_registrations table (NOT users table)
-                    cur.execute("""
-                        INSERT INTO pending_registrations 
-                        (username, email, password_hash, full_name, verification_token, verification_expires_at)
-                        VALUES (%s, %s, %s, %s, %s, %s)
-                        RETURNING id, email, username
-                    """, (
-                        username, email, hashed_password, full_name,
-                        verification_token, expires_at
-                    ))
-                    
-                    pending_user = cur.fetchone()
-                    conn.commit()
-                    
-                    # Send verification email  
-                    frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
-                    verification_url = f"{frontend_url}/verify-email?token={verification_token}"
-                    
-                    email_sent = await email_service.send_verification_email(
-                        to_email=email,
-                        verification_token=verification_token,
-                        username=username
-                    )
-                    
-                    if not email_sent:
-                        conn.rollback()
-                    
-                    return {
-                        "success": True,
-                        "message": "Đăng ký thành công! Vui lòng kiểm tra email để xác nhận tài khoản.",
-                        "email": email,
-
-
-                    }
-                    
-            except Exception as e:
-                conn.rollback()
-                raise e
-            finally:
-                conn.close()
-                
-        except Exception as e:
-            print(f"❌ Error in register_user_with_verification: {str(e)}")
-            return {
-                "success": False,
-                "error": f"Đăng ký thất bại: {str(e)}"
-            }
-    
-    async def verify_email(self, verification_token: str) -> Dict[str, Any]:
-        """
-        Verify email address using verification token.
-        
-        Args:
-            verification_token: Email verification token
-            
-        Returns:
-            Dict with success status and user data
-        """
-        try:
-            conn = self.get_db_conn()
-            if not conn:
-                return {"success": False, "error": "Database connection failed"}
-            
-            try:
-                with conn.cursor() as cur:
-                    # Find pending registration by verification token
+                    # Check if user already exists in users table
                     cur.execute(
-                        """
-                        SELECT id, username, email, password_hash, full_name, verification_expires_at
-                        FROM pending_registrations
-                        WHERE verification_token = %s
-                        """,
-                        (verification_token,)
-                    )
-                    pending = cur.fetchone()
-                    
-                    if not pending:
-                        return {
-                            "success": False,
-                            "error": "Token xác nhận không hợp lệ"
-                        }
-                    
-                    pending_id, username, email, password_hash, full_name, expires_at = pending
-                    
-                    # Check if token has expired
-                    if datetime.utcnow() > expires_at:
-                        return {
-                            "success": False,
-                            "error": "Token xác nhận đã hết hạn. Vui lòng đăng ký lại."
-                        }
-                    
-                    # Check if user already exists (in case of race condition)
-                    cur.execute(
-                        "SELECT user_id FROM users WHERE email = %s OR username = %s",
-                        (email, username)
+                        "SELECT user_id FROM users WHERE username = %s OR email = %s",
+                        (username, email)
                     )
                     if cur.fetchone():
-                        # Delete from pending and return error
-                        cur.execute(
-                            "DELETE FROM pending_registrations WHERE id = %s",
-                            (pending_id,)
-                        )
-                        conn.commit()
                         return {
                             "success": False,
-                            "error": "Tài khoản đã được xác nhận trước đó"
+                            "error": "Username or email already exists"
                         }
                     
-                    # Create user in users table
-                    cur.execute(
-                        """
-                        INSERT INTO users (username, email, password_hash, full_name)
-                        VALUES (%s, %s, %s, %s)
-                        RETURNING user_id, username, email, full_name, role, created_at
-                        """,
-                        (username, email, password_hash, full_name)
-                    )
+                    # Hash password
+                    hashed_pw = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt())
                     
-                    user = cur.fetchone()
-                    
-                    # Delete from pending_registrations
-                    cur.execute(
-                        "DELETE FROM pending_registrations WHERE id = %s",
-                        (pending_id,)
-                    )
-                    
-                    conn.commit()
-                    
-                    # Generate JWT token
-                    token = self.create_access_token(
-                        data={
-                            "user_id": str(user[0]),
-                            "username": user[1],
-                            "role": user[4]
-                        },
-                        expires_delta=timedelta(hours=settings.JWT_EXPIRATION_HOURS)
-                    )
-                    
-                    return {
-                        "success": True,
-                        "message": "Email đã được xác nhận thành công! Tài khoản của bạn đã được kích hoạt.",
-                        "token": token,
-                        "user": {
-                            "user_id": str(user[0]),
-                            "username": user[1],
-                            "email": user[2],
-                            "full_name": user[3],
-                            "role": user[4],
-                            "created_at": user[5].isoformat() if user[5] else None
-                        }
-                    }
-                    
-            except Exception as e:
-                conn.rollback()
-                raise e
-            finally:
-                conn.close()
-                
-        except Exception as e:
-            print(f"❌ Error in verify_email: {str(e)}")
-            return {
-                "success": False,
-                "error": f"Xác nhận email thất bại: {str(e)}"
-            }
-    
-    async def resend_verification_email(self, email: str) -> Dict[str, Any]:
-        """
-        Resend email verification for unverified accounts.
-        
-        Args:
-            email: User's email address
-            
-        Returns:
-            Dict with success status and message
-        """
-        try:
-            # Import here to avoid circular imports
-            from app.services.email_service import get_email_service
-            
-            email_service = get_email_service()
-            
-            conn = self.get_db_conn()
-            if not conn:
-                return {"success": False, "error": "Database connection failed"}
-            
-            try:
-                with conn.cursor() as cur:
-                    # Check if email exists in pending_registrations
-                    cur.execute(
-                        """
-                        SELECT id, username, email, verification_expires_at
-                        FROM pending_registrations
-                        WHERE email = %s
-                        """,
-                        (email,)
-                    )
-                    pending = cur.fetchone()
-                    
-                    if not pending:
-                        # Check if already verified
-                        cur.execute(
-                            "SELECT user_id FROM users WHERE email = %s",
-                            (email,)
-                        )
-                        if cur.fetchone():
-                            return {
-                                "success": False,
-                                "error": "Email đã được xác nhận"
-                            }
-                        return {
-                            "success": False,
-                            "error": "Không tìm thấy yêu cầu đăng ký cho email này"
-                        }
-                    
-                    pending_id, username, pending_email, old_expires_at = pending
-                    
-                    # Generate new verification token
-                    verification_token = self._generate_verification_token()
-                    verification_expires = datetime.utcnow() + timedelta(hours=24)
-                    
-                    # Update pending registration with new token
-                    cur.execute(
-                        """
-                        UPDATE pending_registrations
-                        SET verification_token = %s,
-                            verification_expires_at = %s,
-                            verification_sent_at = CURRENT_TIMESTAMP,
+                    # Insert or update pending registration
+                    cur.execute("""
+                        INSERT INTO pending_registrations 
+                        (username, email, password_hash, full_name, created_at)
+                        VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP)
+                        ON CONFLICT (email) DO UPDATE SET
+                            username = EXCLUDED.username,
+                            password_hash = EXCLUDED.password_hash,
+                            full_name = EXCLUDED.full_name,
                             updated_at = CURRENT_TIMESTAMP
-                        WHERE id = %s
-                        RETURNING email, username
-                        """,
-                        (verification_token, verification_expires, pending_id)
-                    )
-                    
-                    updated = cur.fetchone()
-                    if not updated:
-                        return {"success": False, "error": "Không thể cập nhật thông tin đăng ký"}
+                    """, (username, email, hashed_pw.decode('utf-8'), full_name or ""))
                     
                     conn.commit()
                     
-                    # Send new verification email
-                    frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
-                    verification_url = f"{frontend_url}/verify-email?token={verification_token}"
-                    
-                    email_sent = await email_service.send_verification_email(
-                        to_email=email,
-                        verification_token=verification_token,
-                        username=username
-                    )
-                    
-                    if not email_sent:
-                        conn.rollback()
-                        return {
-                            "success": False,
-                            "error": "Không thể gửi email xác nhận. Vui lòng thử lại sau."
-                        }
+                    # Send OTP immediately
+                    otp_result = await self.send_otp_email(email)
+                    if not otp_result["success"]:
+                        return otp_result
                     
                     return {
                         "success": True,
-                        "message": "Email xác nhận mới đã được gửi! Vui lòng kiểm tra email.",
+                        "message": "Registration successful! Please verify your email using the OTP sent.",
                         "email": email
                     }
                     
@@ -526,12 +254,13 @@ class UserService:
                 conn.close()
                 
         except Exception as e:
-            print(f"❌ Error in resend_verification_email: {str(e)}")
+            print(f"❌ Error in register: {str(e)}")
             return {
                 "success": False,
-                "error": f"Gửi lại email xác nhận thất bại: {str(e)}"
+                "error": f"Registration failed: {str(e)}"
             }
-
+    
+    
     async def login_user(self, username: str, password: str):
         """Login a user."""
         conn = self.get_db_conn()
@@ -543,7 +272,7 @@ class UserService:
                 # Get user by username including email verification status
                 cur.execute(
                     """
-                    SELECT user_id, username, password_hash, email, full_name, role, is_active, avatar_url, email_verified
+                    SELECT user_id, username, password_hash, email, full_name, role, is_active, avatar_url
                     FROM users
                     WHERE username = %s OR email = %s
                     """,
@@ -562,9 +291,6 @@ class UserService:
                 # Verify password
                 if not bcrypt.checkpw(password.encode('utf-8'), user[2].encode('utf-8')):
                     return {"success": False, "error": "Invalid username or password"}
-                
-                # All users in users table are verified (since we only move them after verification)
-                # No need to check email_verified field
                 
                 # Update last login
                 cur.execute(
@@ -592,7 +318,6 @@ class UserService:
                         "full_name": user[4],
                         "role": user[5],
                         "avatar_url": user[7],
-                        "email_verified": user[8]
                     },
                     "token": token
                 }
@@ -603,120 +328,7 @@ class UserService:
         finally:
             conn.close()
     
-    async def forgot_password(self, email: str):
-        content = "Link reset password here "
-        with open("assets/template.html", "r", encoding="utf-8") as f:
-            content = f.read()
-    
-        # send_email
-        """Handle forgot password by generating a reset token."""
-        conn = self.get_db_conn()
-        if not conn:
-            return {"success": False, "error": "Database connection failed"}
-        
-        try:
-            with conn.cursor() as cur:
-                # Check if user exists with this email
-                cur.execute(
-                    "SELECT user_id, username FROM users WHERE email = %s",
-                    (email,)
-                )
-                
-                user = cur.fetchone()
-                
-                if not user:
-                    return {"success": False, "error": "Email not found"}
-                
-                user_id = user[0]
-                
-                # Generate a secure reset token
-                reset_token = secrets.token_urlsafe(48)
-                token_expiry = datetime.utcnow() + timedelta(hours=1)  # Token valid for 1 hour
-                
-                # Store the reset token and expiry in the database
-                cur.execute(
-                    """
-                    INSERT INTO password_resets (user_id, reset_token, expires_at)
-                    VALUES (%s, %s, %s)
-                    """,
-                    (user_id, reset_token, token_expiry)
-                )
-                
-                conn.commit()
-                content = content.replace("{{user_name}}", user[1])
-                content = content.replace("{{reset_link}}", f"{os.environ['RESET_PASSWORD_URL']}?token={reset_token}")
-                send_email(
-                    to_email=email,
-                    subject="Password Reset Request",
-                    body=content
-                )
-                return {
-                    "success": True,
-                    "message": "Password reset token generated",
-                    "reset_token": reset_token
-                }
-        
 
-        except Exception as e:
-            print(f"❌ Error in forgot password: {e}")
-            return {"success": False, "error": str(e)}
-        finally:
-            conn.close()
-    
-    async def reset_password(self, reset_token: str, new_password: str):
-        """Reset password using reset token."""
-        conn = self.get_db_conn()
-        if not conn:
-            return {"success": False, "error": "Database connection failed"}
-        
-        try:
-            with conn.cursor() as cur:
-                # Check if reset token is valid and not expired
-                cur.execute(
-                    """
-                    SELECT pr.user_id, pr.expires_at, u.username 
-                    FROM password_resets pr
-                    JOIN users u ON pr.user_id = u.user_id
-                    WHERE pr.reset_token = %s AND pr.expires_at > %s
-                    """,
-                    (reset_token, datetime.utcnow())
-                )
-                
-                reset_record = cur.fetchone()
-                
-                if not reset_record:
-                    return {"success": False, "error": "Invalid or expired reset token"}
-                
-                user_id = reset_record[0]
-                username = reset_record[2]
-                
-                # Hash the new password
-                hashed_password = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt())
-                
-                # Update user's password
-                cur.execute(
-                    "UPDATE users SET password_hash = %s WHERE user_id = %s",
-                    (hashed_password.decode('utf-8'), user_id)
-                )
-                
-                # Delete the used reset token
-                cur.execute(
-                    "DELETE FROM password_resets WHERE reset_token = %s",
-                    (reset_token,)
-                )
-                
-                conn.commit()
-                
-                return {
-                    "success": True,
-                    "message": "Password reset successfully"
-                }
-        
-        except Exception as e:
-            print(f"❌ Error in reset password: {e}")
-            return {"success": False, "error": str(e)}
-        finally:
-            conn.close()
             
     async def get_user_by_id(self, user_id: str):
         """Get user by ID."""
@@ -1258,76 +870,7 @@ class UserService:
             avatar_url=user_info.get("picture")
         )
     
-    async def _update_pending_registration(
-        self, 
-        email: str, 
-        username: str, 
-        password: str, 
-        full_name: Optional[str],
-        email_service,
-        conn
-    ) -> Dict[str, Any]:
-        """
-        Update existing pending registration with new data.
-        """
-        try:
-            with conn.cursor() as cur:
-                # Hash new password
-                hashed_pw = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt())
-                
-                # Generate new verification token
-                verification_token = self._generate_verification_token()
-                verification_expires = datetime.utcnow() + timedelta(hours=24)
-                
-                # Update pending registration
-                cur.execute(
-                    """
-                    UPDATE pending_registrations
-                    SET password_hash = %s,
-                        full_name = %s,
-                        verification_token = %s,
-                        verification_expires_at = %s,
-                        verification_sent_at = CURRENT_TIMESTAMP,
-                        updated_at = CURRENT_TIMESTAMP
-                    WHERE email = %s OR username = %s
-                    RETURNING email, username
-                    """,
-                    (hashed_pw.decode('utf-8'), full_name, verification_token, verification_expires, email, username)
-                )
-                
-                updated = cur.fetchone()
-                if not updated:
-                    return {"success": False, "error": "Không thể cập nhật thông tin đăng ký"}
-                
-                conn.commit()
-                
-                # Send new verification email
-                frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
-                verification_url = f"{frontend_url}/verify-email?token={verification_token}"
-                
-                email_sent = await email_service.send_verification_email(
-                    to_email=email,
-                    verification_token=verification_token,
-                    username=username
-                )
-                
-                if not email_sent:
-                    conn.rollback()
-                    return {
-                        "success": False,
-                        "error": "Không thể gửi email xác nhận. Vui lòng thử lại sau."
-                    }
-                
-                return {
-                    "success": True,
-                    "message": "Email xác nhận mới đã được gửi! Vui lòng kiểm tra email.",
-                    "email": email
-                }
-                
-        except Exception as e:
-            print(f"❌ Error in _update_pending_registration: {str(e)}")
-            conn.rollback()
-            raise e
+
     
     def _generate_verification_token(self) -> str:
         """
@@ -1349,6 +892,464 @@ class UserService:
         token_hash = hashlib.sha256(random_bytes + timestamp).hexdigest()
         
         return token_hash
+
+    # =============== OTP FUNCTIONS FOR MOBILE ===============
+
+    async def send_otp_email(self, email: str) -> Dict[str, Any]:
+        """
+        Gửi mã OTP qua email để xác minh tài khoản.
+        
+        Args:
+            email: Email address to send OTP
+            
+        Returns:
+            Dict with success status and message
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            cursor = conn.cursor()
+            
+            # Check if there's a pending registration for this email
+            cursor.execute(
+                "SELECT username, full_name FROM pending_registrations WHERE email = %s",
+                (email,)
+            )
+            pending_user = cursor.fetchone()
+            
+            if not pending_user:
+                return {
+                    "success": False,
+                    "error": "No pending registration found for this email address"
+                }
+            
+            username, full_name = pending_user
+            
+            # Check if user is already verified
+            cursor.execute(
+                "SELECT user_id FROM users WHERE email = %s",
+                (email,)
+            )
+            if cursor.fetchone():
+                return {
+                    "success": False,
+                    "error": "Email is already verified and active"
+                }
+            
+            # Generate 6-digit OTP
+            otp_code = f"{random.randint(100000, 999999):06d}"
+            otp_expires_at = datetime.now() + timedelta(minutes=15)  # OTP expires in 15 minutes
+            
+            # Store or update OTP in database (PostgreSQL syntax)
+            cursor.execute("""
+                INSERT INTO otp_verifications (email, otp_code, otp_expires_at, created_at, attempts)
+                VALUES (%s, %s, %s, %s, 0)
+                ON CONFLICT (email) DO UPDATE SET
+                    otp_code = EXCLUDED.otp_code,
+                    otp_expires_at = EXCLUDED.otp_expires_at,
+                    created_at = EXCLUDED.created_at,
+                    attempts = 0
+            """, (email, otp_code, otp_expires_at, datetime.now()))
+            
+            conn.commit()
+            
+            # Send OTP via email
+            from app.services.email_service import get_email_service
+            email_service = get_email_service()
+            
+            email_result = await email_service.send_otp_email(
+                to_email=email,
+                otp_code=otp_code,
+                username=username or "User"
+            )
+            
+            if not email_result["success"]:
+                return {
+                    "success": False,
+                    "error": f"Failed to send OTP email: {email_result['error']}"
+                }
+            
+            return {
+                "success": True,
+                "message": "OTP đã được gửi đến email của bạn. Vui lòng kiểm tra hộp thư.",
+                "otp_expires_in_minutes": 15
+            }
+            
+        except Exception as e:
+            logger.error(f"Error sending OTP email: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Failed to send OTP: {str(e)}"
+            }
+        finally:
+            if conn:
+                conn.close()
+
+    async def verify_otp_code(self, email: str, otp_code: str) -> Dict[str, Any]:
+        """
+        Xác minh mã OTP và hoàn tất đăng ký tài khoản.
+        
+        Args:
+            email: Email address
+            otp_code: OTP code to verify
+            
+        Returns:
+            Dict with success status, user data, and JWT token
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            cursor = conn.cursor()
+            
+            # Check OTP validity
+            cursor.execute("""
+                SELECT otp_code, otp_expires_at, attempts 
+                FROM otp_verifications 
+                WHERE email = %s
+            """, (email,))
+            
+            otp_record = cursor.fetchone()
+            
+            if not otp_record:
+                return {
+                    "success": False,
+                    "error": "No OTP found for this email address"
+                }
+            
+            stored_otp, expires_at, attempts = otp_record
+            
+            # Check if OTP has expired
+            if datetime.now() > expires_at:
+                return {
+                    "success": False,
+                    "error": "OTP đã hết hạn. Vui lòng yêu cầu mã OTP mới."
+                }
+            
+            # Check attempt limit (max 5 attempts)
+            if attempts >= 5:
+                return {
+                    "success": False,
+                    "error": "Đã vượt quá số lần thử. Vui lòng yêu cầu mã OTP mới."
+                }
+            
+            # Verify OTP code
+            if stored_otp != otp_code:
+                # Increment attempts
+                cursor.execute(
+                    "UPDATE otp_verifications SET attempts = attempts + 1 WHERE email = %s",
+                    (email,)
+                )
+                conn.commit()
+                
+                remaining_attempts = 5 - (attempts + 1)
+                return {
+                    "success": False,
+                    "error": f"Mã OTP không đúng. Còn lại {remaining_attempts} lần thử."
+                }
+            
+            # OTP is valid, now create the user account
+            # Get pending registration data
+            cursor.execute("""
+                SELECT username, password_hash, full_name, created_at 
+                FROM pending_registrations 
+                WHERE email = %s
+            """, (email,))
+            
+            pending_data = cursor.fetchone()
+            
+            if not pending_data:
+                return {
+                    "success": False,
+                    "error": "No pending registration found for this email"
+                }
+            
+            username, password_hash, full_name, created_at = pending_data
+            
+            # Create user account
+            cursor.execute("""
+                INSERT INTO users (username, email, password_hash, full_name, created_at)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING user_id
+            """, (username, email, password_hash, full_name or "", datetime.now()))
+            
+            user_id = cursor.fetchone()[0]
+            
+            # Remove pending registration
+            cursor.execute(
+                "DELETE FROM pending_registrations WHERE email = %s",
+                (email,)
+            )
+            
+            # Remove OTP record
+            cursor.execute(
+                "DELETE FROM otp_verifications WHERE email = %s",
+                (email,)
+            )
+            
+            conn.commit()
+            
+            # Create access token
+            token = self.create_access_token(data={
+                "user_id": str(user_id),
+                "username": username,
+                "role": "user"
+            })
+            
+            return {
+                "success": True,
+                "message": "Tài khoản đã được xác minh thành công!",
+                "user": {
+                    "user_id": user_id,
+                    "username": username,
+                    "email": email,
+                    "full_name": full_name,
+                    "role": "user"
+                },
+                "access_token": token,
+                "token_type": "bearer"
+            }
+            
+        except Exception as e:
+            logger.error(f"Error verifying OTP: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Failed to verify OTP: {str(e)}"
+            }
+        finally:
+            if conn:
+                conn.close()
+
+    async def send_forgot_password_otp(self, email: str) -> Dict[str, Any]:
+        """
+        Gửi mã OTP qua email để reset mật khẩu (dành cho mobile).
+        
+        Args:
+            email: Email address to send OTP
+            
+        Returns:
+            Dict with success status and message
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            cursor = conn.cursor()
+            
+            # Check if user exists
+            cursor.execute(
+                "SELECT user_id, username FROM users WHERE email = %s",
+                (email,)
+            )
+            user = cursor.fetchone()
+            
+            if not user:
+                return {
+                    "success": False,
+                    "error": "Not found any account with this email address"
+                }
+            
+            user_id, username = user
+            
+            # Generate 6-digit OTP
+            otp_code = f"{random.randint(100000, 999999):06d}"
+            otp_expires_at = datetime.now() + timedelta(minutes=15)  # OTP expires in 15 minutes
+            
+            # Store or update OTP in database (PostgreSQL syntax)
+            cursor.execute("""
+                INSERT INTO otp_verifications (email, otp_code, otp_expires_at, created_at, attempts)
+                VALUES (%s, %s, %s, %s, 0)
+                ON CONFLICT (email) DO UPDATE SET
+                    otp_code = EXCLUDED.otp_code,
+                    otp_expires_at = EXCLUDED.otp_expires_at,
+                    created_at = EXCLUDED.created_at,
+                    attempts = 0
+            """, (email, otp_code, otp_expires_at, datetime.now()))
+            
+            conn.commit()
+            
+            # Send OTP via email
+            from app.services.email_service import get_email_service
+            email_service = get_email_service()
+            
+            email_result = await email_service.send_forgot_password_otp_email(
+                to_email=email,
+                otp_code=otp_code,
+                username=username or "User"
+            )
+            
+            if not email_result["success"]:
+                return {
+                    "success": False,
+                    "error": f"Failed to send OTP email: {email_result['error']}"
+                }
+            
+            return {
+                "success": True,
+                "message": "Mã OTP đặt lại mật khẩu đã được gửi đến email của bạn.",
+                "otp_expires_in_minutes": 15
+            }
+            
+        except Exception as e:
+            logger.error(f"Error sending forgot password OTP: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Failed to send OTP: {str(e)}"
+            }
+        finally:
+            if conn:
+                conn.close()
+                
+    async def verify_forgot_password_otp(self, email: str, otp_code: str) -> Dict[str, Any]:
+        """
+        Xác minh mã OTP để reset mật khẩu.
+        
+        Args:
+            email: Email address
+            otp_code: OTP code to verify
+            
+        Returns:
+            Dict with success status and message
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            cursor = conn.cursor()
+            
+            # Check OTP validity
+            cursor.execute("""
+                SELECT otp_code, otp_expires_at, attempts 
+                FROM otp_verifications 
+                WHERE email = %s
+            """, (email,))
+            
+            otp_record = cursor.fetchone()
+            
+            if not otp_record:
+                return {
+                    "success": False,
+                    "error": "No OTP found for this email address"
+                }
+            
+            stored_otp, expires_at, attempts = otp_record
+            
+            # Check if OTP has expired
+            if datetime.now() > expires_at:
+                return {
+                    "success": False,
+                    "error": "OTP has expired. Please request a new OTP."
+                }
+            
+            # Check attempt limit (max 5 attempts)
+            if attempts >= 5:
+                return {
+                    "success": False,
+                    "error": "Exceeded the number of attempts. Please request a new OTP."
+                }
+            
+            # Verify OTP code
+            if stored_otp != otp_code:
+                # Increment attempts
+                cursor.execute(
+                    "UPDATE otp_verifications SET attempts = attempts + 1 WHERE email = %s",
+                    (email,)
+                )
+                conn.commit()
+                
+                remaining_attempts = 5 - (attempts + 1)
+                return {
+                    "success": False,
+                    "error": f"OTP is incorrect. {remaining_attempts} attempts remaining."
+                }
+            
+            return {
+                "success": True,
+                "message": "OTP have been verified successfully. You can proceed to reset your password."
+            }
+            
+        except Exception as e:
+            logger.error(f"Error verifying forgot password OTP: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Failed to verify OTP: {str(e)}"
+            }
+        finally:
+            if conn:
+                conn.close()
+
+    async def reset_password(self, email: str, new_password: str) -> Dict[str, Any]:
+        """
+        Xác minh mã OTP và reset mật khẩu (dành cho mobile).
+        
+        Args:
+            email: Email address
+            new_password: New password to set
+            
+        Returns:
+            Dict with success status and message
+        """
+        try:
+            conn = self.get_db_conn()
+            if not conn:
+                return {"success": False, "error": "Database connection failed"}
+            
+            cursor = conn.cursor()
+            
+            # Check if user exists
+            cursor.execute(
+                "SELECT user_id FROM users WHERE email = %s",
+                (email,)
+            )
+            user = cursor.fetchone()
+            
+            if not user:
+                return {
+                    "success": False,
+                    "error": "Not found any account with this email address"
+                }
+            
+            user_id = user[0]
+            
+            # Hash new password
+            new_hash = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt())
+            
+            # Update password
+            cursor.execute(
+                """
+                UPDATE users
+                SET password_hash = %s, updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = %s
+                """,
+                (new_hash.decode('utf-8'), user_id)
+            )
+            
+            # Remove OTP record
+            cursor.execute(
+                "DELETE FROM otp_verifications WHERE email = %s",
+                (email,)
+            )
+            
+            conn.commit()
+            
+            return {
+                "success": True,
+                "message": "Password has been reset successfully."
+            }
+        except Exception as e:
+            logger.error(f"Error resetting password: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Failed to reset password: {str(e)}"
+            }
+        finally:
+            if conn:
+                conn.close()
 
     # =============== ADMIN FUNCTIONS ===============
 
