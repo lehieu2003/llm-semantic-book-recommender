@@ -20,23 +20,21 @@ class EmailService:
         self.smtp_password = os.getenv("SMTP_PASSWORD")
         self.from_email = os.getenv("FROM_EMAIL", self.smtp_username)
         self.base_url = os.getenv("BASE_URL", "http://localhost:8000")
-        
-    async def send_verification_email(self, to_email: str, verification_token: str, username: str) -> Dict:
+    
+    async def send_otp_email(self, to_email: str, otp_code: str, username: str) -> Dict:
         """
-        Send email verification email to user
+        Send OTP verification email to user (for mobile)
         
         Args:
             to_email: Recipient email address
-            verification_token: Verification token
+            otp_code: 6-digit OTP code
             username: User's username
             
         Returns:
             Dict with success status and message
         """
         try:
-            verification_url = f"{self.base_url}/api/v1/users/verify-email/{verification_token}"
-            
-            subject = "Xác nhận địa chỉ email của bạn - Book Recommender"
+            subject = "Mã xác minh OTP - Book Recommender"
             
             # HTML email content
             html_content = f"""
@@ -44,48 +42,46 @@ class EmailService:
             <html>
             <head>
                 <meta charset="UTF-8">
-                <title>Xác nhận Email</title>
+                <title>Mã xác minh OTP</title>
             </head>
             <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
                 <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
-                    <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; border-radius: 10px 10px 0 0; text-align: center;">
+                    <div style="background: linear-gradient(135deg, #4CAF50 0%, #45a049 100%); color: white; padding: 30px; border-radius: 10px 10px 0 0; text-align: center;">
                         <h1 style="margin: 0; font-size: 28px;">📚 Book Recommender</h1>
-                        <p style="margin: 10px 0 0 0; font-size: 16px;">Xác nhận địa chỉ email của bạn</p>
+                        <p style="margin: 10px 0 0 0; font-size: 16px;">Mã xác minh OTP</p>
                     </div>
                     
                     <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 10px 10px;">
                         <h2 style="color: #333; margin-top: 0;">Chào {username}! 👋</h2>
                         
                         <p style="font-size: 16px; margin-bottom: 20px;">
-                            Cảm ơn bạn đã đăng ký tài khoản tại Book Recommender. Để hoàn tất quá trình đăng ký, 
-                            vui lòng xác nhận địa chỉ email của bạn bằng cách nhấn vào nút bên dưới:
+                            Đây là mã OTP để xác minh tài khoản của bạn:
                         </p>
                         
                         <div style="text-align: center; margin: 30px 0;">
-                            <a href="{verification_url}" 
-                               style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
-                                      color: white; 
-                                      padding: 15px 30px; 
-                                      text-decoration: none; 
-                                      border-radius: 5px; 
-                                      font-size: 16px; 
-                                      font-weight: bold;
-                                      display: inline-block;">
-                                ✅ Xác nhận Email
-                            </a>
+                            <div style="background: linear-gradient(135deg, #4CAF50 0%, #45a049 100%); 
+                                        color: white; 
+                                        padding: 20px; 
+                                        border-radius: 10px; 
+                                        font-size: 32px; 
+                                        font-weight: bold;
+                                        font-family: 'Courier New', monospace;
+                                        letter-spacing: 8px;
+                                        display: inline-block;
+                                        box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
+                                {otp_code}
+                            </div>
                         </div>
                         
-                        <p style="font-size: 14px; color: #666; margin-top: 30px;">
-                            Nếu nút không hoạt động, bạn có thể copy và paste link sau vào trình duyệt:
-                        </p>
-                        <p style="font-size: 12px; color: #999; word-break: break-all; background: #eee; padding: 10px; border-radius: 5px;">
-                            {verification_url}
+                        <p style="font-size: 16px; text-align: center; color: #666;">
+                            Nhập mã này vào ứng dụng để hoàn tất xác minh tài khoản
                         </p>
                         
                         <div style="border-top: 1px solid #ddd; padding-top: 20px; margin-top: 30px;">
                             <p style="font-size: 12px; color: #999; margin: 0;">
-                                ⏰ Link xác nhận này sẽ hết hạn sau 24 giờ.<br>
-                                🔒 Nếu bạn không đăng ký tài khoản này, vui lòng bỏ qua email này.
+                                ⏰ Mã OTP này sẽ hết hạn sau 15 phút.<br>
+                                🔒 Không chia sẻ mã này với bất kỳ ai.<br>
+                                📱 Nếu bạn không yêu cầu mã này, vui lòng bỏ qua email.
                             </p>
                         </div>
                     </div>
@@ -98,15 +94,14 @@ class EmailService:
             text_content = f"""
             Chào {username}!
             
-            Cảm ơn bạn đã đăng ký tài khoản tại Book Recommender.
+            Mã OTP để xác minh tài khoản của bạn là: {otp_code}
             
-            Để hoàn tất quá trình đăng ký, vui lòng xác nhận địa chỉ email của bạn bằng cách truy cập link sau:
+            Nhập mã này vào ứng dụng để hoàn tất xác minh tài khoản.
             
-            {verification_url}
+            Mã này sẽ hết hạn sau 15 phút.
+            Không chia sẻ mã này với bất kỳ ai.
             
-            Link này sẽ hết hạn sau 24 giờ.
-            
-            Nếu bạn không đăng ký tài khoản này, vui lòng bỏ qua email này.
+            Nếu bạn không yêu cầu mã này, vui lòng bỏ qua email.
             
             Trân trọng,
             Book Recommender Team
@@ -120,12 +115,114 @@ class EmailService:
             )
             
         except Exception as e:
-            logger.error(f"Error sending verification email: {str(e)}")
+            logger.error(f"Error sending OTP email: {str(e)}")
             return {
                 "success": False,
-                "error": f"Failed to send verification email: {str(e)}"
+                "error": f"Failed to send OTP email: {str(e)}"
             }
-    
+
+    async def send_forgot_password_otp_email(self, to_email: str, otp_code: str, username: str) -> Dict:
+        """
+        Send forgot password OTP verification email to user (for mobile)
+        
+        Args:
+            to_email: Recipient email address
+            otp_code: 6-digit OTP code
+            username: User's username
+            
+        Returns:
+            Dict with success status and message
+        """
+        try:
+            subject = "Mã OTP đặt lại mật khẩu - Book Recommender"
+            
+            # HTML email content
+            html_content = f"""
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="UTF-8">
+                <title>Mã OTP đặt lại mật khẩu</title>
+            </head>
+            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+                <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                    <div style="background: linear-gradient(135deg, #ff6b6b 0%, #ffa500 100%); color: white; padding: 30px; border-radius: 10px 10px 0 0; text-align: center;">
+                        <h1 style="margin: 0; font-size: 28px;">📚 Book Recommender</h1>
+                        <p style="margin: 10px 0 0 0; font-size: 16px;">Mã OTP đặt lại mật khẩu</p>
+                    </div>
+                    
+                    <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 10px 10px;">
+                        <h2 style="color: #333; margin-top: 0;">Chào {username}! 👋</h2>
+                        
+                        <p style="font-size: 16px; margin-bottom: 20px;">
+                            Bạn đã yêu cầu đặt lại mật khẩu. Đây là mã OTP để xác minh:
+                        </p>
+                        
+                        <div style="text-align: center; margin: 30px 0;">
+                            <div style="background: linear-gradient(135deg, #ff6b6b 0%, #ffa500 100%); 
+                                        color: white; 
+                                        padding: 20px; 
+                                        border-radius: 10px; 
+                                        font-size: 32px; 
+                                        font-weight: bold;
+                                        font-family: 'Courier New', monospace;
+                                        letter-spacing: 8px;
+                                        display: inline-block;
+                                        box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
+                                {otp_code}
+                            </div>
+                        </div>
+                        
+                        <p style="font-size: 16px; text-align: center; color: #666;">
+                            Nhập mã này vào ứng dụng để đặt lại mật khẩu
+                        </p>
+                        
+                        <div style="border-top: 1px solid #ddd; padding-top: 20px; margin-top: 30px;">
+                            <p style="font-size: 12px; color: #999; margin: 0;">
+                                ⏰ Mã OTP này sẽ hết hạn sau 15 phút.<br>
+                                🔒 Không chia sẻ mã này với bất kỳ ai.<br>
+                                📱 Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </body>
+            </html>
+            """
+            
+            # Plain text version
+            text_content = f"""
+            Chào {username}!
+            
+            Bạn đã yêu cầu đặt lại mật khẩu.
+            
+            Mã OTP để đặt lại mật khẩu: {otp_code}
+            
+            Nhập mã này vào ứng dụng để đặt lại mật khẩu.
+            
+            Mã này sẽ hết hạn sau 15 phút.
+            Không chia sẻ mã này với bất kỳ ai.
+            
+            Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.
+            
+            Trân trọng,
+            Book Recommender Team
+            """
+            
+            return await self._send_email(
+                to_email=to_email,
+                subject=subject,
+                html_content=html_content,
+                text_content=text_content
+            )
+            
+        except Exception as e:
+            logger.error(f"Error sending forgot password OTP email: {str(e)}")
+            return {
+                "success": False,
+                "error": f"Failed to send forgot password OTP email: {str(e)}"
+            }
+
     async def send_password_reset_email(self, to_email: str, reset_token: str, username: str) -> Dict:
         """
         Send password reset email to user

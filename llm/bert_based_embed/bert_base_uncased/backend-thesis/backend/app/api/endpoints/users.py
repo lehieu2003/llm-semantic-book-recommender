@@ -7,6 +7,7 @@ from app.schemas.user import UserCreate, UserLogin, UserUpdate, User, PasswordCh
 from app.schemas.email_verification import EmailVerificationRequest, ResendVerificationRequest
 from app.utils.file_utils import save_avatar_file, delete_avatar_file
 from app.api.dependencies import get_current_user
+from app.schemas.otp_verfication import OTPRequest, OTPVerificationRequest, ForgotPasswordOTPRequest, ResetPasswordOTPRequest
 
 router = APIRouter()
 
@@ -19,7 +20,7 @@ async def register_user(
     Register a new user and send email verification.
     User account will be created only after email verification.
     """
-    result = await user_service.register_user_with_verification(
+    result = await user_service.register(
         username=user_data.username,
         email=user_data.email,
         password=user_data.password,
@@ -51,111 +52,109 @@ async def login_user(
     
     return result
 
-@router.post("/verify-email", response_model=Dict)
-async def verify_email(
-    verification_data: EmailVerificationRequest = Body(...),
+@router.post("/send-otp", response_model=Dict)
+async def send_otp_email(
+    otp_request: OTPRequest = Body(...),
     user_service: UserService = Depends(get_user_service)
 ):
     """
-    Verify email address using verification token.
-    This will complete the user registration process.
+    Gửi mã OTP qua email để xác minh tài khoản.
     """
-    result = await user_service.verify_email(verification_token=verification_data.token)
+    result = await user_service.send_otp_email(email=otp_request.email)
+    
+    if not result["success"]:
+        if "not found" in result.get("error", ""):
+            raise HTTPException(status_code=404, detail=result["error"])
+        if "already verified" in result.get("error", ""):
+            raise HTTPException(status_code=400, detail=result["error"])
+        raise HTTPException(status_code=500, detail=result["error"])
+    
+    return result
+
+@router.post("/verify-otp", response_model=Dict)
+async def verify_otp_code(
+    otp_verification: OTPVerificationRequest = Body(...),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Xác minh mã OTP để hoàn tất đăng ký tài khoản.
+    """
+    result = await user_service.verify_otp_code(
+        email=otp_verification.email,
+        otp_code=otp_verification.otp_code
+    )
     
     if not result["success"]:
         if "invalid" in result.get("error", "") or "expired" in result.get("error", ""):
             raise HTTPException(status_code=400, detail=result["error"])
-        if "already verified" in result.get("error", ""):
-            raise HTTPException(status_code=400, detail=result["error"])
+        if "not found" in result.get("error", ""):
+            raise HTTPException(status_code=404, detail=result["error"])
         raise HTTPException(status_code=500, detail=result["error"])
     
     return result
 
-@router.get("/verify-email/{token}")
-async def verify_email_get(
-    token: str,
+@router.post("/forgot-password/send-otp", response_model=Dict)
+async def send_forgot_password_otp(
+    otp_request: ForgotPasswordOTPRequest = Body(...),
     user_service: UserService = Depends(get_user_service)
 ):
     """
-    Verify email address using verification token from URL.
-    This endpoint is used when users click on the verification link in their email.
-    Redirects to frontend with success or error status.
+    Gửi mã OTP qua email để reset mật khẩu.
     """
-    result = await user_service.verify_email(verification_token=token)
-    
-    frontend_url = "http://localhost:5173/verify-email-callback"
+    result = await user_service.send_forgot_password_otp(email=otp_request.email)
     
     if not result["success"]:
-        error_message = result.get("error", "Unknown error")
-        # Redirect to frontend with error status
-        return RedirectResponse(
-            url=f"{frontend_url}?status=error&message={error_message}",
-            status_code=302
-        )
+        if "not found" in result.get("error", ""):
+            raise HTTPException(status_code=404, detail=result["error"])
+        raise HTTPException(status_code=500, detail=result["error"])
     
-    # Redirect to frontend with success status and token
-    token = result.get("token", "")
-    return RedirectResponse(
-        url=f"{frontend_url}?status=success&token={token}",
-        status_code=302
+    return result
+
+@router.post('/verify-otp-forgot-password', response_model=Dict)
+async def verify_forgot_password_otp(
+    otp_verification: OTPVerificationRequest = Body(...),
+    user_service: UserService = Depends(get_user_service)
+):
+    """
+    Xác minh mã OTP cho việc reset mật khẩu.
+    """
+    result = await user_service.verify_forgot_password_otp(
+        email=otp_verification.email,
+        otp_code=otp_verification.otp_code
     )
-
-@router.post("/resend-verification", response_model=Dict)
-async def resend_verification_email(
-    resend_data: ResendVerificationRequest = Body(...),
-    user_service: UserService = Depends(get_user_service)
-):
-    """
-    Resend email verification for unverified accounts.
-    """
-    result = await user_service.resend_verification_email(email=resend_data.email)
     
     if not result["success"]:
-        if "not found" in result.get("error", ""):
-            raise HTTPException(status_code=404, detail=result["error"])
-        if "already verified" in result.get("error", ""):
+        if "invalid" in result.get("error", "") or "expired" in result.get("error", ""):
             raise HTTPException(status_code=400, detail=result["error"])
-        raise HTTPException(status_code=500, detail=result["error"])
-    
-    return result
-
-@router.post("/forgot-password", response_model=Dict)
-async def forgot_password(
-    email: str = Form(...),
-    user_service: UserService = Depends(get_user_service)
-):
-    """
-    Handle forgot password request.
-    """
-    result = await user_service.forgot_password(email=email)
-    if not result["success"]:
         if "not found" in result.get("error", ""):
             raise HTTPException(status_code=404, detail=result["error"])
         raise HTTPException(status_code=500, detail=result["error"])
+    
     return result
-
-class ResetPasswordRequest(BaseModel):
-    """Schema for reset password request."""
-    reset_token: str
-    new_password: str
 
 @router.post("/reset-password", response_model=Dict)
-async def reset_password(
-    reset_data: ResetPasswordRequest = Body(...),
+async def reset_password_with_otp(
+    reset_request: ResetPasswordOTPRequest = Body(...),
     user_service: UserService = Depends(get_user_service)
 ):
     """
-    Reset password using reset token.
+    Xác minh mã OTP và reset mật khẩu.
     """
     result = await user_service.reset_password(
-        reset_token=reset_data.reset_token,
-        new_password=reset_data.new_password
+        email=reset_request.email,
+        new_password=reset_request.new_password
     )
+    
     if not result["success"]:
         if "invalid" in result.get("error", "") or "expired" in result.get("error", ""):
             raise HTTPException(status_code=400, detail=result["error"])
+        if "not found" in result.get("error", ""):
+            raise HTTPException(status_code=404, detail=result["error"])
         raise HTTPException(status_code=500, detail=result["error"])
+    
     return result
+
+
 
 @router.get("/me", response_model=Dict)
 async def get_my_profile(
