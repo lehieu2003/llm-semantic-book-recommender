@@ -6,6 +6,7 @@ from uuid import UUID
 import numpy as np
 from sqlalchemy.orm import Session
 from sqlalchemy import select
+from sqlalchemy.sql import text
 
 from app.models.entity import Book, BookEmbedding, EventStore, InteractionScore
 
@@ -72,19 +73,21 @@ def get_recent_events(session: Session, days: int) -> list[EventStore]:
 # ORM UPSERT SCORES
 ###########################################
 def bulk_upsert_scores(session: Session, rows: list[tuple]):
-    """
-    rows = [(user_id, book_id, score, updated_at), ...]
-    """
-
+    sql =  text("""
+        INSERT INTO interaction_scores (user_id, book_id, score, updated_at)
+        VALUES (:user_id, :book_id, :score, :updated_at)
+        ON CONFLICT (user_id, book_id)
+        DO UPDATE SET
+            score = EXCLUDED.score,
+            updated_at = EXCLUDED.updated_at;
+    """)
     for user_id, book_id, score, ts in rows:
-        session.merge(
-            InteractionScore(
-                user_id=user_id,
-                book_id=book_id,
-                score=score,
-                updated_at=ts
-            )
-        )
+        session.execute(sql, {
+            "user_id": user_id,
+            "book_id": book_id,
+            "score": score,
+            "updated_at": ts
+        })
 
     session.commit()
 
@@ -122,6 +125,7 @@ def get_recent_events_for_user(session: Session, user_id: UUID):
         .where(EventStore.source == user_id)
         .order_by(EventStore.created_at.desc())
     ).scalars().all()
+    
 def batch_update_scores_for_user(session: Session, user_id: UUID):
     events = get_recent_events_for_user(session, user_id)
     grouped: Dict[str, List[EventStore]] = {}  # ✅ Chỉ cần 1 level vì đã biết user_id
@@ -169,7 +173,7 @@ def get_top_books_for_user_with_embedding(session: Session, user_id: UUID, limit
     ).scalars().all()
 
 
-
+# tính theo weighted average numpy
 def weighted_average_embedding(
     embeddings: list[BookEmbedding],
     scores: list[float] 
@@ -187,6 +191,8 @@ def weighted_average_embedding(
     
     return weighted_vec.tolist()
 
+
+# tính theo mean numpy
 def average_embedding(embeddings: list[BookEmbedding]) -> list[float]:
 
     if not embeddings:

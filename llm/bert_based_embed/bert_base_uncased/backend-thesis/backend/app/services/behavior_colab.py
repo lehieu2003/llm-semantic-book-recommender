@@ -5,7 +5,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 from typing import List, Dict, Tuple
 from uuid import UUID
 from sqlalchemy.orm import Session
-from sqlalchemy import insert, select, and_
+from sqlalchemy import select, and_
 from datetime import datetime
 
 from app.models.entity import InteractionScore, UserSimilarityBehavior
@@ -108,16 +108,16 @@ def get_similar_users_from_db(
     top_k: int = 20
 ) -> List[Tuple[UUID, float]]:
     results_1 = session.execute(
-        select(UserSimilarityBehavior.user_id_2, UserSimilarityBehavior.similarity_score)
+        select(UserSimilarityBehavior.user_id_2, UserSimilarityBehavior.similarity)
         .where(UserSimilarityBehavior.user_id_1 == user_id)
-        .order_by(UserSimilarityBehavior.similarity_score.desc())
+        .order_by(UserSimilarityBehavior.similarity.desc())
         .limit(top_k)
     ).all()
     
     results_2 = session.execute(
-        select(UserSimilarityBehavior.user_id_1, UserSimilarityBehavior.similarity_score)
+        select(UserSimilarityBehavior.user_id_1, UserSimilarityBehavior.similarity)
         .where(UserSimilarityBehavior.user_id_2 == user_id)
-        .order_by(UserSimilarityBehavior.similarity_score.desc())
+        .order_by(UserSimilarityBehavior.similarity.desc())
         .limit(top_k)
     ).all()
     
@@ -189,8 +189,6 @@ def get_books_from_similar_users(
 
 # chạy hằng ngày
 def batch_update_user_similarity(session: Session):
-   
-    
     print("=" * 50)
     print("BATCH UPDATE USER SIMILARITY")
     print("=" * 50)

@@ -1,7 +1,6 @@
 from fastapi import APIRouter, Depends, Query, HTTPException, Path
-from typing import Optional, List
+from typing import List
 import re
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.database import get_db_session
@@ -9,7 +8,6 @@ from app.models.entity import Book
 from app.schemas.recommendation import (
     ContentBasedResponse,
     CollaborativeResponse,
-    HybridRecommendationResponse,
     BookRecommendationItem
 )
 from app.services.behavior_colab import get_books_from_similar_users, get_similar_users_from_db
@@ -273,7 +271,6 @@ async def get_rating_matrix(
     max_users: int = Query(10, ge=1, le=50, description="Maximum number of users to include"),
     max_items: int = Query(10, ge=1, le=50, description="Maximum number of items to include"),
     collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
-    current_user: User = Depends(get_current_user)
 ):
     """
     Debug endpoint to log the user-item rating matrix for visualization.
@@ -286,7 +283,6 @@ async def get_rating_matrix(
 @router.get("/recent-behavior", response_model=List[dict]) 
 async def get_recent_behavior(
     limit: int = Query(10, ge=1, le=50, description="Number of recent behavior to return"),
-    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session)
 ):
@@ -294,8 +290,6 @@ async def get_recent_behavior(
     Get recent behavior for a user.
     """
     top_books = get_top_books_for_user_with_embedding(db, str(current_user['user_id']), limit)
-    ids = [b.isbn13 for b in top_books]
-    embeddings = [b.embedding for b in top_books]
     avg = average_embedding(top_books)
     similar_books = get_similar_books(db, avg, limit)
     # todo: filter out books that are already in the top books
