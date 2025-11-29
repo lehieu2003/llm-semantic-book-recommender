@@ -1,14 +1,8 @@
-
 from datetime import datetime
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Body, Path, Query
-from typing import Any, Dict, Optional
-
-from pydantic import BaseModel, Field
-
-from app.services.chat_service import ChatService, get_chat_service
-from app.schemas.chat import ChatSessionCreate, ChatSessionUpdate, ChatMessageCreate
-from app.api.dependencies import get_current_user
+from fastapi import APIRouter
+from typing import Optional
+from pydantic import BaseModel
 
 router = APIRouter()
 

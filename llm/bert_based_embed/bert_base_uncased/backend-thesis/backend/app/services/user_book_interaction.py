@@ -125,6 +125,7 @@ def get_recent_events_for_user(session: Session, user_id: UUID):
         .where(EventStore.source == user_id)
         .order_by(EventStore.created_at.desc())
     ).scalars().all()
+    
 def batch_update_scores_for_user(session: Session, user_id: UUID):
     events = get_recent_events_for_user(session, user_id)
     grouped: Dict[str, List[EventStore]] = {}  # ✅ Chỉ cần 1 level vì đã biết user_id
@@ -172,7 +173,7 @@ def get_top_books_for_user_with_embedding(session: Session, user_id: UUID, limit
     ).scalars().all()
 
 
-
+# tính theo weighted average numpy
 def weighted_average_embedding(
     embeddings: list[BookEmbedding],
     scores: list[float] 
@@ -190,6 +191,8 @@ def weighted_average_embedding(
     
     return weighted_vec.tolist()
 
+
+# tính theo mean numpy
 def average_embedding(embeddings: list[BookEmbedding]) -> list[float]:
 
     if not embeddings:
