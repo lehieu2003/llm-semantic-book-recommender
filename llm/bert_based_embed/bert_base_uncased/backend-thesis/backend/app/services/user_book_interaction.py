@@ -6,6 +6,7 @@ from uuid import UUID
 import numpy as np
 from sqlalchemy.orm import Session
 from sqlalchemy import select
+from sqlalchemy.sql import text
 
 from app.models.entity import Book, BookEmbedding, EventStore, InteractionScore
 
@@ -72,14 +73,14 @@ def get_recent_events(session: Session, days: int) -> list[EventStore]:
 # ORM UPSERT SCORES
 ###########################################
 def bulk_upsert_scores(session: Session, rows: list[tuple]):
-    sql = """
+    sql =  text("""
         INSERT INTO interaction_scores (user_id, book_id, score, updated_at)
         VALUES (:user_id, :book_id, :score, :updated_at)
         ON CONFLICT (user_id, book_id)
         DO UPDATE SET
             score = EXCLUDED.score,
             updated_at = EXCLUDED.updated_at;
-    """
+    """)
     for user_id, book_id, score, ts in rows:
         session.execute(sql, {
             "user_id": user_id,
