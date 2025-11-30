@@ -106,6 +106,7 @@ class CollaborativeFilteringService:
                         return []
                     
                     # Get item-based recommendations with additional metadata
+                    # Only recommend books that exist in favorites table (books that users have favorited)
                     query = """
                         SELECT 
                             s.isbn13_2,
@@ -115,19 +116,29 @@ class CollaborativeFilteringService:
                             b.thumbnail,
                             b.description,
                             COALESCE(r.avg_rating, 0) as average_rating,
-                            COALESCE(r.num_ratings, 0) as num_ratings
+                            COALESCE(f_stats.num_favorites, 0) as num_favorites
                         FROM item_similarity s
                         JOIN books b ON s.isbn13_2 = b.isbn13
+                        JOIN (
+                            SELECT DISTINCT isbn13
+                            FROM favorites
+                        ) f ON s.isbn13_2 = f.isbn13
                         LEFT JOIN (
                             SELECT 
                                 isbn13,
-                                AVG(rating) as avg_rating,
-                                COUNT(DISTINCT user_id) as num_ratings
+                                COUNT(DISTINCT user_id) as num_favorites
+                            FROM favorites
+                            GROUP BY isbn13
+                        ) f_stats ON s.isbn13_2 = f_stats.isbn13
+                        LEFT JOIN (
+                            SELECT 
+                                isbn13,
+                                AVG(rating) as avg_rating
                             FROM ratings
                             GROUP BY isbn13
                         ) r ON s.isbn13_2 = r.isbn13
                         WHERE s.isbn13_1 = %s
-                        ORDER BY s.similarity DESC, r.avg_rating DESC NULLS LAST
+                        ORDER BY s.similarity DESC, f_stats.num_favorites DESC NULLS LAST, r.avg_rating DESC NULLS LAST
                         LIMIT %s
                     """
                     
@@ -148,7 +159,7 @@ class CollaborativeFilteringService:
                     "thumbnail": row['thumbnail'],
                     "description": row['description'],
                     "average_rating": float(row['average_rating']) if row['average_rating'] else None,
-                    "num_ratings": row['num_ratings']
+                    "num_favorites": row['num_favorites']
                 })
             
             return recommendations
