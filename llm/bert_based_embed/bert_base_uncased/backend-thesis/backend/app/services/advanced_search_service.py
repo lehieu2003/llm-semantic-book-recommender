@@ -116,10 +116,6 @@ class AdvancedSearchService:
                 query += " AND CAST(b.page_count AS INTEGER) <= %s"
                 params.append(int(filters["max_pages"]))
                 
-            if filters.get("language"):
-                query += " AND b.language_code = %s"
-                params.append(filters["language"])
-            
             # Add sorting
             if sort_by == "year":
                 query += " ORDER BY b.published_year DESC, similarity_score DESC"

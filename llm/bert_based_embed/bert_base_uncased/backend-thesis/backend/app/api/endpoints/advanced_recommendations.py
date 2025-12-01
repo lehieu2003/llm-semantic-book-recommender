@@ -3,7 +3,7 @@ from typing import List
 import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.core.database import get_db_session
+from app.core.database import get_db_session, get_db_connection
 from app.models.entity import Book
 from app.schemas.recommendation import (
     ContentBasedResponse,
@@ -131,32 +131,76 @@ async def get_content_based_user_recommendations(
         similar_books=recommendation_items
     )
 
-@router.get("/collaborative/item/{isbn13}", response_model=CollaborativeResponse)
+@router.get("/collaborative/item", response_model=CollaborativeResponse)
 async def get_item_collaborative_recommendations(
-    isbn13: str = Path(..., description="The ISBN13 of the book"),
-    limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
-    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service)
+    limit: int = Query(10, ge=1, le=100, description="Number of recommendations"),
+    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session)
 ):
     """
-    Get item-based collaborative filtering recommendations for a specific book.
+    Get item-based collaborative filtering recommendations based on user's favorite books.
     """
-    # Validate ISBN13 format
-    validated_isbn13 = validate_isbn13(isbn13)
+    # Get user's favorite books
+    user_favorites_query = """
+        SELECT isbn13, MAX(created_at) as latest_created_at
+        FROM favorites
+        WHERE user_id = %s
+        GROUP BY isbn13
+        ORDER BY latest_created_at DESC
+    """
     
-    # Get item-based recommendations
-    recommendations = await collaborative_service.get_item_based_recommendations(
-        isbn13=validated_isbn13,
-        limit=limit
-    )
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(user_favorites_query, (str(current_user['user_id']),))
+            favorite_books = await cur.fetchall()
     
-    if not recommendations:
+    if not favorite_books:
         return CollaborativeResponse(
             success=False,
-            error="No recommendations found or book does not exist",
+            error="No favorite books found for user",
             similar_books=[]
         )
     
-    # Convert to BookRecommendationItem list
+    # Get recommendations based on each favorite book and aggregate results
+    # Get set of favorite ISBNs to filter out later
+    favorite_isbns = {fav['isbn13'] for fav in favorite_books}
+    all_recommendations = []
+    
+    for favorite in favorite_books[:5]:  # Limit to top 5 favorites to avoid too many queries
+        recommendations = await collaborative_service.get_item_based_recommendations(
+            isbn13=favorite['isbn13'],
+            limit=limit * 2  # Get more to have variety after filtering
+        )
+        all_recommendations.extend(recommendations)
+    
+    if not all_recommendations:
+        return CollaborativeResponse(
+            success=False,
+            error="No recommendations found based on user's favorites",
+            similar_books=[]
+        )
+    
+    # Filter out books that are already in user's favorites and remove duplicates
+    seen_isbns = set()
+    filtered_recommendations = []
+    
+    # Sort by similarity score descending
+    all_recommendations.sort(key=lambda x: x.get('similarity', 0), reverse=True)
+    
+    for book in all_recommendations:
+        isbn13 = book['isbn13']
+        similarity_score = book.get('similarity', 0)
+        if (isbn13 not in favorite_isbns and 
+            isbn13 not in seen_isbns and 
+            similarity_score >= 0.5):
+            seen_isbns.add(isbn13)
+            filtered_recommendations.append(book)
+            
+        if len(filtered_recommendations) >= limit:
+            break
+    
+    recommendations = filtered_recommendations[:limit]    # Convert to BookRecommendationItem list
     recommendation_items = []
     for book in recommendations:
         categories_list = None
@@ -282,7 +326,7 @@ async def get_rating_matrix(
 
 @router.get("/recent-behavior", response_model=List[dict]) 
 async def get_recent_behavior(
-    limit: int = Query(10, ge=1, le=50, description="Number of recent behavior to return"),
+    limit: int = Query(20, ge=1, le=50, description="Number of recent behavior to return"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session)
 ):

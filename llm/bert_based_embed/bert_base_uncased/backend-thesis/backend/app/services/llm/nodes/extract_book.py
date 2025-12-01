@@ -17,6 +17,9 @@ def extract_book(state: RAGState):
     # CASE 1: content là string → có thể là JSON string
     if isinstance(content, str):
         print("🔍 DEBUG - Content is string, attempting JSON parse...")
+        print(f"🔍 DEBUG - Content value: {repr(content)}")
+        print(f"🔍 DEBUG - Content length: {len(content)}")
+        
         try:
             parsed = json.loads(content)
 
@@ -31,8 +34,25 @@ def extract_book(state: RAGState):
                 print("❌ Parsed JSON is neither dict nor list")
                 return {}
 
-        except Exception as e:
+        except json.JSONDecodeError as e:
             print(f"❌ JSON parse error: {e}")
+            print(f"❌ Error at position {e.pos}: '{content[max(0, e.pos-5):e.pos+5]}'")
+            
+            # Try to handle common non-JSON string formats
+            if content.strip().startswith('[') and content.strip().endswith(']'):
+                print("🔍 DEBUG - Attempting to fix malformed JSON array...")
+                try:
+                    # Try to fix common issues like single quotes
+                    fixed_content = content.replace("'", '"')
+                    parsed = json.loads(fixed_content)
+                    if isinstance(parsed, list):
+                        return {"books": parsed}
+                except:
+                    pass
+            
+            return {}
+        except Exception as e:
+            print(f"❌ Unexpected error: {e}")
             return {}
 
     # CASE 2: content không phải string → list hoặc dict

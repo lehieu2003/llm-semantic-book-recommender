@@ -24,7 +24,7 @@ class BookRecommendationItem(BaseModel):
     """
     isbn13: str
     title: str
-    author: str
+    author: Optional[str] = None
     categories: Optional[List[str]] = None
     rating: Optional[float] = None
     image_url: Optional[str] = None
