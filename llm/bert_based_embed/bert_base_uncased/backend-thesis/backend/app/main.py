@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.core.db import initialize_db
 from app.api.api import api_router
 from app.services.embedding_service import init_bert_model
-
+from app.core.database import _db_connection
 # Setup logging
 
 # Create logs directory if it doesn't exist
@@ -87,6 +87,9 @@ async def startup_db_client():
     init_bert_model()
     
     logger.info("🎉 Startup completed successfully!")
+    
+    await _db_connection.init_async_pool()
+
 
 # Root endpoint
 @app.get("/")

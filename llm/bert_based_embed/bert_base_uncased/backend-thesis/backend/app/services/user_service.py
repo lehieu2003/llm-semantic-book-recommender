@@ -27,6 +27,7 @@ import hashlib
 import httpx
 import string
 from app.services.email_service import get_email_service
+from app.core.database import get_sync_db
 
 # JWT configuration
 JWT_SECRET = os.getenv("JWT_SECRET")
@@ -92,17 +93,7 @@ class UserService:
     
     def get_db_conn(self):
         """Get database connection."""
-        try:
-            return psycopg.connect(
-                host=settings.DB_HOST,
-                dbname=settings.DB_NAME,
-                user=settings.DB_USER,
-                password=settings.DB_PASS,
-                port=settings.DB_PORT
-            )
-        except Exception as e:
-            print(f"❌ Error connecting to DB: {e}")
-            return None
+        return get_sync_db()
     
     async def create_user_tables(self):
         """
@@ -263,70 +254,79 @@ class UserService:
     
     async def login_user(self, username: str, password: str):
         """Login a user."""
-        conn = self.get_db_conn()
-        if not conn:
+        conn1 = self.get_db_conn()
+        
+        print("2")
+        if not conn1:
             return {"success": False, "error": "Database connection failed"}
         
         try:
-            with conn.cursor() as cur:
-                # Get user by username including email verification status
-                cur.execute(
-                    """
-                    SELECT user_id, username, password_hash, email, full_name, role, is_active, avatar_url
-                    FROM users
-                    WHERE username = %s OR email = %s
-                    """,
-                    (username, username)
-                )
-                
-                user = cur.fetchone()
-                
-                if not user:
-                    return {"success": False, "error": "Invalid username or password"}
-                
-                # Check if user is active
-                if not user[6]:
-                    return {"success": False, "error": "User account is inactive"}
-                
-                # Verify password
-                if not bcrypt.checkpw(password.encode('utf-8'), user[2].encode('utf-8')):
-                    return {"success": False, "error": "Invalid username or password"}
-                
-                # Update last login
-                cur.execute(
-                    "UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE user_id = %s",
-                    (user[0],)
-                )
-                conn.commit()
-                
-                # Generate JWT token
-                token = self.create_access_token(
-                    data={
-                        "user_id": str(user[0]),
-                        "username": user[1],
-                        "role": user[5]
+            print("3")
+            with conn1 as conn:
+                with conn.cursor() as cur:
+                    
+                    # Get user by username including email verification status
+                    cur.execute(
+                        """
+                        SELECT user_id, username, password_hash, email, full_name, role, is_active, avatar_url
+                        FROM users
+                        WHERE username = %s OR email = %s
+                        """,
+                        (username, username)
+                    )
+                    
+                    print("4")
+                    
+                    user = cur.fetchone()
+                    
+                    if not user:
+                        return {"success": False, "error": "Invalid username or password"}
+                    
+                    # Check if user is active
+                    if not user[6]:
+                        return {"success": False, "error": "User account is inactive"}
+                    
+                    # Verify password
+                    if not bcrypt.checkpw(password.encode('utf-8'), user[2].encode('utf-8')):
+                        return {"success": False, "error": "Invalid username or password"}
+                    
+                    # Update last login
+                    cur.execute(
+                        "UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE user_id = %s",
+                        (user[0],)
+                    )
+                    conn.commit()
+                    
+                    print("5")
+                    
+                    # Generate JWT token
+                    token = self.create_access_token(
+                        data={
+                            "user_id": str(user[0]),
+                            "username": user[1],
+                            "role": user[5]
+                        }
+                    )
+                    
+                    return {
+                        "success": True,
+                        "message": "Login successful",
+                        "user": {
+                            "user_id": user[0],
+                            "username": user[1],
+                            "email": user[3],
+                            "full_name": user[4],
+                            "role": user[5],
+                            "avatar_url": user[7],
+                        },
+                        "token": token
                     }
-                )
-                
-                return {
-                    "success": True,
-                    "message": "Login successful",
-                    "user": {
-                        "user_id": user[0],
-                        "username": user[1],
-                        "email": user[3],
-                        "full_name": user[4],
-                        "role": user[5],
-                        "avatar_url": user[7],
-                    },
-                    "token": token
-                }
-                
+                    
         except Exception as e:
             print(f"❌ Error logging in user: {e}")
             return {"success": False, "error": str(e)}
-        finally:
-            conn.close()
+        # finally:
+        #     conn.close()
     
 
             

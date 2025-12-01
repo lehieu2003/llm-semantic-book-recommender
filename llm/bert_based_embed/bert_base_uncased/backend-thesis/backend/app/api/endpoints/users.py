@@ -42,10 +42,12 @@ async def login_user(
     """
     Login a user.
     """
+    print("1")
     result = await user_service.login_user(
         username=login_data.username,
         password=login_data.password
     )
+    
     
     if not result["success"]:
         raise HTTPException(status_code=401, detail=result["error"])
