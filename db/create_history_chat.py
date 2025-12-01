@@ -39,7 +39,6 @@ def create_chat_history_tables():
         CREATE TABLE IF NOT EXISTS chat_sessions_rag (
             session_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             title VARCHAR(255) NOT NULL DEFAULT 'New Chat',
-            model_type VARCHAR(50) NOT NULL DEFAULT 'bert-base-uncased',
             user_id UUID,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
