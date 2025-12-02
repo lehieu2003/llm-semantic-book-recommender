@@ -1,16 +1,11 @@
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-import asyncio
-import time
-from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from starlette.status import HTTP_201_CREATED, HTTP_404_NOT_FOUND, HTTP_403_FORBIDDEN
-
 from app.api.dependencies import get_current_user, get_db
 from app.schemas import user_chat as schemas
 from app.services import user_chat_service
-from app.core.security import validate_token
 from app.services.supabase_realtime_service import supabase_realtime
 from app.models.user_chat import ConversationRole
 
@@ -24,131 +19,6 @@ def ensure_uuid(value):
         return UUID(value)
     else:
         raise ValueError(f"Cannot convert {type(value)} to UUID")
-
-# WebSocket connection manager compatible with Supabase Realtime format
-class ConnectionManager:
-    def __init__(self):
-        self.active_connections: Dict[UUID, Dict[UUID, WebSocket]] = {}
-        self.user_presence: Dict[UUID, Dict[UUID, Dict[str, Any]]] = {}
-        self.typing_users: Dict[UUID, Dict[UUID, float]] = {}
-    
-    async def connect(self, websocket: WebSocket, user_id: UUID, conversation_id: UUID, user_info: Dict[str, Any] = None):
-        await websocket.accept()
-        if conversation_id not in self.active_connections:
-            self.active_connections[conversation_id] = {}
-            self.user_presence[conversation_id] = {}
-            self.typing_users[conversation_id] = {}
-        
-        self.active_connections[conversation_id][user_id] = websocket
-        
-        # Add user presence (compatible with Supabase presence tracking)
-        self.user_presence[conversation_id][user_id] = {
-            "user_id": str(user_id),
-            "online_at": datetime.now().isoformat(),
-            **(user_info or {})
-        }
-        
-        # Broadcast presence join event
-        await self.broadcast_presence_event(conversation_id, "join", user_id)
-        
-    def disconnect(self, user_id: UUID, conversation_id: UUID):
-        if conversation_id in self.active_connections and user_id in self.active_connections[conversation_id]:
-            del self.active_connections[conversation_id][user_id]
-            
-            # Remove from presence and typing
-            if conversation_id in self.user_presence and user_id in self.user_presence[conversation_id]:
-                del self.user_presence[conversation_id][user_id]
-            if conversation_id in self.typing_users and user_id in self.typing_users[conversation_id]:
-                del self.typing_users[conversation_id][user_id]
-            
-            # Broadcast presence leave event
-            asyncio.create_task(self.broadcast_presence_event(conversation_id, "leave", user_id))
-            
-            # Clean up empty conversations
-            if not self.active_connections[conversation_id]:
-                del self.active_connections[conversation_id]
-                if conversation_id in self.user_presence:
-                    del self.user_presence[conversation_id]
-                if conversation_id in self.typing_users:
-                    del self.typing_users[conversation_id]
-    
-    async def broadcast_to_conversation(self, event_type: str, payload: Dict[str, Any], conversation_id: UUID, exclude_user_id: Optional[UUID] = None):
-        """Broadcast message in Supabase Realtime compatible format"""
-        if conversation_id in self.active_connections:
-            # Format message for Supabase compatibility
-            message = {
-                "type": "broadcast",
-                "event": event_type,
-                "payload": payload
-            }
-            
-            disconnected_users = []
-            for user_id, connection in self.active_connections[conversation_id].items():
-                if exclude_user_id is None or user_id != exclude_user_id:
-                    try:
-                        await connection.send_json(message)
-                    except Exception as e:
-                        print(f"Error broadcasting to user {user_id}: {e}")
-                        disconnected_users.append(user_id)
-            
-            # Clean up broken connections
-            for user_id in disconnected_users:
-                self.disconnect(user_id, conversation_id)
-    
-    async def broadcast_presence_event(self, conversation_id: UUID, event_type: str, user_id: UUID):
-        """Broadcast presence events (join/leave)"""
-        if conversation_id in self.user_presence:
-            presence_payload = {
-                "event": event_type,
-                "user_id": str(user_id),
-                "presence": dict(self.user_presence[conversation_id])
-            }
-            await self.broadcast_to_conversation("presence", presence_payload, conversation_id)
-    
-    async def handle_typing_indicator(self, user_id: UUID, conversation_id: UUID, is_typing: bool, user_info: Dict[str, Any] = None):
-        """Handle typing indicators - Format compatible with frontend expectations"""
-        if conversation_id not in self.typing_users:
-            self.typing_users[conversation_id] = {}
-        
-        current_time = time.time()
-        
-        if is_typing:
-            self.typing_users[conversation_id][user_id] = current_time
-        elif user_id in self.typing_users[conversation_id]:
-            del self.typing_users[conversation_id][user_id]
-        
-        # Get user info for typing event (compatible with frontend format)
-        user_presence = self.user_presence.get(conversation_id, {}).get(user_id, {})
-        
-        # Broadcast typing event in frontend compatible format
-        typing_payload = {
-            "user_id": str(user_id),
-            "username": user_presence.get("username", "Unknown"),
-            "conversation_id": str(conversation_id),
-            "is_typing": is_typing,
-            "typing_users": [str(uid) for uid in self.typing_users[conversation_id].keys()]
-        }
-        # WebSocket broadcast
-        await self.broadcast_to_conversation("typing", typing_payload, conversation_id, exclude_user_id=user_id)
-        
-        # Supabase Realtime broadcast (import supabase_realtime at top level)
-        try:
-            from app.services.supabase_realtime_service import supabase_realtime
-            await supabase_realtime.broadcast_typing_event(
-                conversation_id=conversation_id,
-                typing_data=typing_payload
-            )
-        except Exception as e:
-            print(f"Failed to broadcast typing to Supabase Realtime: {e}")
-    
-    def get_conversation_presence(self, conversation_id: UUID) -> Dict[str, Any]:
-        """Get current presence for a conversation"""
-        if conversation_id in self.user_presence:
-            return dict(self.user_presence[conversation_id])
-        return {}
-
-
-manager = ConnectionManager()
 
 router = APIRouter()
 
@@ -204,7 +74,6 @@ async def get_suggested_users(
 async def get_user_details(
     user_id: UUID,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
 ):
     """
     Get details of a specific user by ID.
@@ -415,7 +284,6 @@ async def update_conversation(
     conversation_id: UUID,
     update_data: schemas.ChatConversationUpdate,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
 ):
     """
     Update a conversation's details (name, description, avatar).
@@ -438,7 +306,6 @@ async def add_conversation_member(
     conversation_id: UUID,
     member_data: schemas.ConversationMemberCreate,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
 ):
     """
     Add a member to a conversation.
@@ -567,7 +434,7 @@ async def create_message(
         # Reload message with sender information for response
         message = user_chat_service.get_message_by_id(db, message.id)
         
-        # Broadcast via WebSocket in Supabase Realtime compatible format
+        # Broadcast via Supabase Realtime compatible format
         try:
             broadcast_payload = {
                 "id": str(message.id),
@@ -589,9 +456,6 @@ async def create_message(
                     "comment": book_share.comment
                 } if book_share else None
             }
-            
-            # Broadcast to WebSocket connections
-            await manager.broadcast_to_conversation("new_message", broadcast_payload, conversation_id)
             
             # Broadcast via Supabase Realtime (for frontend compatibility)
             await supabase_realtime.broadcast_message_event(
@@ -655,7 +519,7 @@ async def update_message(
                 detail="Message not found or you don't have permission to update it"
             )
         
-        # Broadcast update via WebSocket and Supabase Realtime
+        # Broadcast update via Supabase Realtime
         try:
             broadcast_payload = {
                 "id": str(message.id),
@@ -663,8 +527,6 @@ async def update_message(
                 "is_edited": message.is_edited,
                 "updated_at": message.updated_at.isoformat() if message.updated_at else None
             }
-            # WebSocket broadcast
-            await manager.broadcast_to_conversation("update_message", broadcast_payload, message.conversation_id)
             
             # Supabase Realtime broadcast
             await supabase_realtime.broadcast_message_update_event(
@@ -712,15 +574,13 @@ async def delete_message(
                 detail="Message not found or you don't have permission to delete it"
             )
         
-        # Broadcast deletion via WebSocket and Supabase Realtime
+        # Broadcast deletion via Supabase Realtime
         try:
             broadcast_payload = {
                 "id": str(message_id),
                 "deleted_by": str(ensure_uuid(current_user["user_id"]))
             }
-            # WebSocket broadcast
-            await manager.broadcast_to_conversation("delete_message", broadcast_payload, conversation_id)
-            
+           
             # Supabase Realtime broadcast
             await supabase_realtime.broadcast_message_delete_event(
                 conversation_id=conversation_id,
@@ -736,105 +596,6 @@ async def delete_message(
             status_code=500, 
             detail=f"Failed to delete message: {str(e)}"
         )
-
-# WebSocket endpoint for real-time chat (Supabase Realtime compatible)
-@router.websocket("/ws/{conversation_id}")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    conversation_id: UUID,
-    token: str = Query(..., description="User authentication token"),
-    db: Session = Depends(get_db)
-):
-    """
-    WebSocket endpoint compatible with Supabase Realtime format.
-    
-    Handles events: new_message, update_message, delete_message, typing, presence
-    Channel format: conversation:${conversationId}
-    """
-    user_id = None
-    
-    try:
-        # Validate token
-        payload = validate_token(token)
-        if not payload:
-            await websocket.close(code=4000, reason="Invalid token")
-            return
-        
-        user_id = UUID(payload.get("user_id"))
-        if not user_id:
-            await websocket.close(code=4001, reason="User ID missing from token")
-            return
-        
-        # Get user info for presence
-        user_info = {
-            "username": payload.get("username", "Unknown"),
-            "email": payload.get("email", ""),
-        }
-        
-        # Connect to WebSocket with presence
-        await manager.connect(websocket, user_id, conversation_id, user_info)
-        
-        # Send connection confirmation
-        await websocket.send_json({
-            "type": "system",
-            "event": "connected",
-            "payload": {
-                "channel": f"conversation:{conversation_id}",
-                "user_id": str(user_id),
-                "presence": manager.get_conversation_presence(conversation_id)
-            }
-        })
-        
-        # Main message loop
-        while True:
-            try:
-                # Receive message from client
-                data = await websocket.receive_json()
-                event_type = data.get("type")
-                event_data = data.get("payload", {})
-                
-                if event_type == "broadcast":
-                    event_name = data.get("event")
-                    # Handle typing as broadcast event (frontend compatibility)
-                    if event_name == "typing":
-                        await handle_typing_event(event_data, user_id, conversation_id)
-                    else:
-                        await handle_broadcast_event(event_name, event_data, user_id, conversation_id, db)
-                elif event_type == "presence":
-                    await handle_presence_event(event_data, user_id, conversation_id)
-                elif event_type == "typing":
-                    # Handle typing as direct type (alternative format)
-                    await handle_typing_event(event_data, user_id, conversation_id)
-                else:
-                    # Echo unknown events for debugging
-                    await websocket.send_json({
-                        "type": "system",
-                        "event": "echo",
-                        "payload": {"received": data}
-                    })
-                    
-            except WebSocketDisconnect:
-                break
-            except Exception as e:
-                print(f"WebSocket message handling error: {e}")
-                await websocket.send_json({
-                    "type": "system",
-                    "event": "error",
-                    "payload": {"message": str(e)}
-                })
-                
-    except Exception as e:
-        print(f"WebSocket connection error: {e}")
-        if websocket.client_state.name != "DISCONNECTED":
-            try:
-                await websocket.close(code=4003, reason=str(e)[:100])
-            except:
-                pass
-    finally:
-        # Cleanup
-        if user_id:
-            manager.disconnect(user_id, conversation_id)
-
 
 async def handle_broadcast_event(event: str, payload: Dict[str, Any], user_id: UUID, conversation_id: UUID, db: Session):
     """Handle broadcast events (new_message, update_message, delete_message)"""
@@ -867,8 +628,6 @@ async def handle_broadcast_event(event: str, payload: Dict[str, Any], user_id: U
                     } if book_share else None
                 }
                 
-                # Broadcast to all conversation members (WebSocket)
-                await manager.broadcast_to_conversation("new_message", broadcast_payload, conversation_id)
                 
                 # Broadcast via Supabase Realtime
                 await supabase_realtime.broadcast_message_event(
@@ -892,8 +651,6 @@ async def handle_broadcast_event(event: str, payload: Dict[str, Any], user_id: U
                     "is_edited": updated_message.is_edited,
                     "updated_at": updated_message.updated_at.isoformat() if updated_message.updated_at else None
                 }
-                # WebSocket broadcast
-                await manager.broadcast_to_conversation("update_message", broadcast_payload, conversation_id)
                 
                 # Supabase Realtime broadcast
                 await supabase_realtime.broadcast_message_update_event(
@@ -910,9 +667,7 @@ async def handle_broadcast_event(event: str, payload: Dict[str, Any], user_id: U
                     "id": str(message_id),
                     "deleted_by": str(user_id)
                 }
-                # WebSocket broadcast
-                await manager.broadcast_to_conversation("delete_message", broadcast_payload, conversation_id)
-                
+              
                 # Supabase Realtime broadcast
                 await supabase_realtime.broadcast_message_delete_event(
                     conversation_id=conversation_id,
@@ -921,41 +676,3 @@ async def handle_broadcast_event(event: str, payload: Dict[str, Any], user_id: U
                 
     except Exception as e:
         print(f"Error handling broadcast event {event}: {e}")
-
-
-async def handle_presence_event(payload: Dict[str, Any], user_id: UUID, conversation_id: UUID):
-    """Handle presence events (join/leave)"""
-    # Presence is automatically handled by ConnectionManager
-    pass
-
-
-async def handle_typing_event(payload: Dict[str, Any], user_id: UUID, conversation_id: UUID):
-    """Handle typing indicator events - Support both formats for frontend compatibility"""
-    is_typing = payload.get("is_typing", False)
-    
-    # Extract user info from payload if available (frontend format)
-    user_info = {
-        "username": payload.get("username", "Unknown"),
-        "user_id": payload.get("user_id", str(user_id))
-    }
-    
-    await manager.handle_typing_indicator(user_id, conversation_id, is_typing, user_info)
-
-
-# Additional endpoints for frontend integration
-
-@router.get("/conversations/{conversation_id}/presence", response_model=Dict[str, Any])
-async def get_conversation_presence(
-    conversation_id: UUID,
-    current_user: dict = Depends(get_current_user)
-):
-    """Get current online users in a conversation"""
-    try:
-        presence = manager.get_conversation_presence(conversation_id)
-        return {
-            "conversation_id": str(conversation_id),
-            "online_users": presence,
-            "count": len(presence)
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to get presence: {str(e)}")

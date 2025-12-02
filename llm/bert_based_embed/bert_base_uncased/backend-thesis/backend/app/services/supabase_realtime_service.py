@@ -1,16 +1,8 @@
-"""
-Supabase Realtime service for chat functionality
-"""
-import os
-import json
-import asyncio
 import logging
 from typing import Dict, Any, Optional, Callable, List
 from uuid import UUID
 from datetime import datetime
-
 from supabase import create_client, Client
-
 from app.core.config import settings
 
 # Configure logging
