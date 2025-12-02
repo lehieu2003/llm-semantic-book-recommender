@@ -2,15 +2,11 @@ from datetime import datetime, timedelta
 import math
 from typing import List, Dict
 from uuid import UUID
-
 import numpy as np
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from sqlalchemy.sql import text
-
 from app.models.entity import Book, BookEmbedding, EventStore, InteractionScore
-
-
 
 ###########################################
 # SCORE CALCULATION (keep as-is)
