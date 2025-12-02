@@ -27,63 +27,6 @@ def validate_isbn13(isbn13: str) -> str:
 
 router = APIRouter()
 
-@router.get("/content-based/book/{isbn13}", response_model=ContentBasedResponse)
-async def get_content_based_recommendations(
-    isbn13: str = Path(..., description="The ISBN13 of the book"),
-    limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
-    author_weight: float = Query(1.0, ge=1, le=5, description="Weight for author similarity"),
-    category_weight: float = Query(2.0, ge=1, le=5, description="Weight for category similarity"),
-    emotion_weight: float = Query(3.0, ge=1, le=5, description="Weight for emotional content similarity"),
-    content_service: ContentBasedFilteringService = Depends(get_content_based_service)
-):
-    """
-    Get content-based book recommendations similar to a specific book.
-    """
-    # Validate ISBN13 format
-    validated_isbn13 = validate_isbn13(isbn13)
-    
-    # Get book details
-    similar_books = await content_service.get_similar_books(
-        isbn13=validated_isbn13,
-        limit=limit,
-        author_weight=author_weight,
-        category_weight=category_weight,
-        emotion_weight=emotion_weight
-    )
-    
-    if not similar_books:
-        return ContentBasedResponse(
-            success=False,
-            error="No recommendations found or book does not exist",
-            similar_books=[]
-        )
-    
-    # Convert to BookRecommendationItem list
-    recommendation_items = []
-    for book in similar_books:
-        # Chuyển đổi chuỗi categories thành danh sách nếu có
-        categories_list = None
-        if book.get('categories'):
-            categories_list = [cat.strip() for cat in book['categories'].split(',')]
-        
-        recommendation_items.append(BookRecommendationItem(
-            isbn13=book['isbn13'],
-            title=book['title'],
-            author=book['authors'],
-            image_url=book['thumbnail'],
-            categories=categories_list,
-            rating=book.get('average_rating', None),
-            similarity_score=book['similarity'],
-            source="content-based",
-            is_content_based=True,
-            feature_scores=book.get('feature_scores', {})
-        ))
-    
-    return ContentBasedResponse(
-        success=True,
-        similar_books=recommendation_items
-    )
-
 @router.get("/content-based/user", response_model=ContentBasedResponse)
 async def get_content_based_user_recommendations(
     limit: int = Query(10, ge=1, le=50, description="Number of recommendations"),
