@@ -1,4 +1,4 @@
-from typing import Dict, Any
+from typing import Dict, Any, List
 import numpy as np
 import logging
 from app.core.database import get_db_connection
@@ -29,46 +29,57 @@ class ContentBasedFilteringService:
     def __init__(self):
         """Initialize the content-based filtering service."""
         pass
-    
-    async def get_book_features(self, isbn13: str) -> Dict[str, Any]:
-        """
-        Get the features of a specific book.
-        
-        Args:
-            isbn13: The ISBN13 of the book
-            
-        Returns:
-            Dictionary containing book features
-        """
+
+    async def get_personalized_recommendations(
+        self, user_id: str, limit: int = 10, 
+    ) -> List[Dict[str, Any]]:
         try:
-            async with get_db_connection() as conn:
+            conn = self.get_db_conn()
+            if not conn:
+                logger.error("Database connection failed")
+                return []
+            with conn.cursor() as cur:
                 query = """
-                    SELECT 
-                        author_vector, category_vector, emotion_vector,
-                        published_year_norm, num_pages_norm
-                    FROM book_features
-                    WHERE isbn13 = %s
+                    SELECT b.isbn13, b.embedding
+                    FROM favorites f
+                    JOIN book_embeddings b ON f.isbn13 = b.isbn13
+                    WHERE f.user_id = %s
+                    ORDER BY f.updated_at DESC
                 """
-                # Create an async cursor and execute the query
-                async with conn.cursor() as cursor:
-                    await cursor.execute(query, [isbn13])
-                    result = await cursor.fetchone()
-                
-                if not result:
-                    logger.warning(f"No features found for book {isbn13}")
-                    return None
-                    
-                return {
-                    "isbn13": isbn13,
-                    "author_vector": result['author_vector'],
-                    "category_vector": result['category_vector'],
-                    "emotion_vector": result['emotion_vector'],
-                    "published_year_norm": result['published_year_norm'],
-                    "num_pages_norm": result['num_pages_norm']
-                }
+                cur.execute(query, (user_id,))
+                rows = cur.fetchall()
+                if not rows:
+                    logger.warning(f"No favorite books found for user {user_id}")
+                    return []
+                print("Embedding sample:", type(rows[0][1]), len(rows[0][1]), rows[0][1][:5])
+
+                avg_embedding = self.average_embedding(rows)
+                if avg_embedding is None:
+                    logger.warning(f"No valid embeddings to calculate average for user {user_id}")
+                    return []  
+                query = """
+                   SELECT b.isbn13, b.title, b.authors, b.thumbnail, b.categories,
+                          1 - (be.embedding <=> %s::vector) AS score,
+                          b.average_rating
+                    FROM book_embeddings be
+                    JOIN books b ON be.isbn13 = b.isbn13
+                    ORDER BY be.embedding <=> %s::vector
+                    LIMIT %s
+                """             
+                cur.execute(query, (avg_embedding, avg_embedding, limit))
+                rows = cur.fetchall()
+                if not rows:
+                    logger.warning(f"No recommendations found for user {user_id}")
+                    return []
+                columns = [desc[0] for desc in cur.description]  # lấy tên cột
+                rows_dict = [dict(zip(columns, row)) for row in rows]
+                return rows_dict
+
         except Exception as e:
-            logger.error(f"Error getting book features: {str(e)}")
-            return None
+            logger.error(f"Error getting personalized recommendations: {str(e)}")
+            return []
+
+
 
     def average_embedding(self, rows):
         embeddings = []

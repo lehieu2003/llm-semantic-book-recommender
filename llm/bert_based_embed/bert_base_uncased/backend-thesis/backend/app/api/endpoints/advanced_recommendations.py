@@ -17,7 +17,7 @@ from app.api.dependencies import get_current_user
 from app.schemas.user import User
 from uuid import UUID
 
-from app.services.user_book_interaction import average_embedding, get_similar_books, get_top_books_for_user, get_top_books_for_user_with_embedding
+from app.services.user_book_interaction import average_embedding, get_similar_books, get_top_books_for_user_with_embedding
 
 def validate_isbn13(isbn13: str) -> str:
     """Validate ISBN13 format."""
@@ -212,47 +212,7 @@ async def get_user_collaborative_recommendations(
         success=True,
         similar_books=recommendation_items
     )
-
-@router.get("/popular", response_model=CollaborativeResponse)
-async def get_popular_books(
-    limit: int = Query(10, ge=1, le=50, description="Number of popular books to return"),
-    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service)
-):
-    """
-    Get popular books based on user ratings.
-    """
-    popular_books = await collaborative_service.get_popular_books(limit=limit)
     
-    if not popular_books:
-        return CollaborativeResponse(
-            success=False,
-            error="No popular books found",
-            similar_books=[]
-        )
-    
-    # Convert to BookRecommendationItem list
-    recommendation_items = []
-    for book in popular_books:
-        categories_list = None
-        if book.get('categories'):
-            categories_list = [cat.strip() for cat in book['categories'].split(',')]
-            
-        recommendation_items.append(BookRecommendationItem(
-            isbn13=book['isbn13'],
-            title=book['title'],
-            author=book['authors'],
-            image_url=book['thumbnail'],
-            categories=categories_list,
-            rating=book['average_rating'],
-            similarity_score=book['average_rating'] / 5.0,  # Normalize to 0-1 range
-            source="popular"
-        ))
-    
-    return CollaborativeResponse(
-        success=True,
-        similar_books=recommendation_items
-    )
-
 @router.get("/debug/rating-matrix")
 async def get_rating_matrix(
     max_users: int = Query(10, ge=1, le=50, description="Maximum number of users to include"),

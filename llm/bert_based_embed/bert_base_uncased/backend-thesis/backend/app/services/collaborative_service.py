@@ -282,68 +282,6 @@ class CollaborativeFilteringService:
             logger.error(f"Error getting user-based recommendations: {str(e)}")
             return []
     
-    async def get_popular_books(self, limit: int = 10) -> List[Dict[str, Any]]:
-        """
-        Get popular books based on ratings.
-        
-        Args:
-            limit: Maximum number of books to return
-            
-        Returns:
-            List of popular books with average ratings
-        """
-        try:
-            async with get_db_connection() as conn:
-                async with conn.cursor() as cur:
-                    # Optimized query that doesn't group by text fields
-                    query = """
-                        WITH book_stats AS (
-                            SELECT 
-                                r.isbn13,
-                                AVG(r.rating) as avg_rating,
-                                COUNT(DISTINCT r.user_id) as num_ratings
-                            FROM ratings r
-                            GROUP BY r.isbn13
-                            HAVING COUNT(DISTINCT r.user_id) >= 5
-                        )
-                        SELECT 
-                            bs.isbn13,
-                            b.title,
-                            b.authors,
-                            b.thumbnail,
-                            b.description,
-                            bs.avg_rating,
-                            bs.num_ratings
-                        FROM book_stats bs
-                        JOIN books b ON bs.isbn13 = b.isbn13
-                        ORDER BY bs.avg_rating DESC, bs.num_ratings DESC
-                        LIMIT %s
-                    """
-                    
-                    await cur.execute(query, (limit,))
-                    results = await cur.fetchall()
-            
-            if not results:
-                logger.warning("No popular books found")
-                return []
-            
-            popular_books = []
-            for row in results:
-                popular_books.append({
-                    "isbn13": row['isbn13'],
-                    "title": row['title'],
-                    "authors": row['authors'],
-                    "thumbnail": row['thumbnail'],
-                    "description": row['description'],
-                    "average_rating": float(row['avg_rating']),
-                    "num_ratings": row['num_ratings']
-                })
-            
-            return popular_books
-        except Exception as e:
-            logger.error(f"Error getting popular books: {str(e)}")
-            return []
-
     async def log_user_item_matrix(self, max_users: int = 10, max_items: int = 10) -> None:
         """
         Log the user-item rating matrix for visualization.
