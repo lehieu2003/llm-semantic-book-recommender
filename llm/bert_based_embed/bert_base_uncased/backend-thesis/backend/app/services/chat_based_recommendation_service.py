@@ -1,20 +1,7 @@
-"""
-Chat-Based Book Recommendation Service
-
-This service analyzes user's book sharing patterns in conversations to provide 
-personalized book recommendations using conversation summarization and RAG.
-"""
-
-import asyncio
-import json
 import logging
-from typing import Dict, List, Any, Optional, Tuple
-from uuid import UUID
-from datetime import datetime, timedelta
-
+from typing import Dict, List, Any, Optional
 import psycopg
 from groq import Groq
-
 from app.core.config import settings
 from app.services.embedding_service import get_embedding_service
 from app.services.advanced_search_service import get_advanced_search_service
