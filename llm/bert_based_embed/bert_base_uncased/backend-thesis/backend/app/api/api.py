@@ -16,6 +16,7 @@ from app.api.endpoints.user_chats import router as user_chats_router
 from app.api.endpoints.chat_based_recommendations import router as chat_based_recommendations_router
 from app.api.endpoints.similarity_management import router as similarity_management_router
 from app.api.endpoints.event_source import router as event_router
+from app.api.endpoints.text_to_speech import router as tts_router
 
 api_router = APIRouter()
 
@@ -44,3 +45,5 @@ api_router.include_router(admin_books_router, prefix="/admin", tags=["admin"])
 
 # Event routes
 api_router.include_router(event_router, prefix="/events", tags=["events"])
+# text to speech route
+api_router.include_router(tts_router, prefix="/tts", tags=["text-to-speech"])
