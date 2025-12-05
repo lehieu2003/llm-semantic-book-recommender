@@ -160,7 +160,7 @@ class ChatBasedRecommendationService:
                     JOIN books b ON bs.book_id = b.isbn13
                     JOIN chat_conversations cc ON cm.conversation_id = cc.id
                     WHERE cm.conversation_id = %s
-                    AND bs.created_at >= NOW() - INTERVAL '%s days'
+                    AND bs.created_at >= NOW() - (%s * INTERVAL '1 day')
                     AND cm.is_deleted = FALSE
                     ORDER BY bs.created_at DESC LIMIT 50
                 """
