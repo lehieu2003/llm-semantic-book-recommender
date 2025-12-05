@@ -58,9 +58,8 @@ workflow.add_edge("run_tool", "clean_search")
 agent = workflow.compile()
 
 
-if __name__ == "__main__":
-    img = agent.get_graph().draw_mermaid_png(draw_method=MermaidDrawMethod.API)
+img = agent.get_graph().draw_mermaid_png(draw_method=MermaidDrawMethod.API)
 
-    with open("graph.png", "wb") as f:
-        f.write(img)
-    print("Đã lưu: graph.png")
+with open("graph.png", "wb") as f:
+    f.write(img)
+print("Đã lưu: graph.png")
