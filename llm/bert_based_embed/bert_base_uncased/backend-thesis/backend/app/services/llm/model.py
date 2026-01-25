@@ -3,12 +3,12 @@ import asyncio
 from typing import Any
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_deepseek import ChatDeepSeek
-
 from pydantic import BaseModel, Field
 from app.core.config import settings
 from langchain_core.tools import Tool, tool
 from app.services.advanced_search_service import get_advanced_search_service
 from app.services.llm.utils.search import GoogleSearchAPIWrapper
+import os
 search_service = get_advanced_search_service()
 search = GoogleSearchAPIWrapper(
     google_api_key=settings.GOOGLE_API_KEY,
@@ -17,11 +17,11 @@ search = GoogleSearchAPIWrapper(
 
 
 def semantic_search_books(query: str, top_k: int=10, search_type: str="semantic"):
-    print(f"🔍 DEBUG - Performing {search_type} search for query: {query} with top_k={top_k}")
-    res= asyncio.run(search_service.semantic_search_v2(query=query, limit=top_k, threshold=0.7))
+    print(f"DEBUG - Performing {search_type} search for query: {query} with top_k={top_k}")
+    res= asyncio.run(search_service.semantic_search_v2(query=query, limit=top_k, threshold=0.8))
     if len(res) == 0:
-        return 'Không tìm thấy kết quả, hãy tìm kiếm trên Google đừng hỏi lại.'
-    return res
+        return {"status": "not_found", "results": [], "message": "No results found"}
+    return {"status": "success", "results": res}
 
 class BookFilters(BaseModel):
     """Structured filters for book search."""
@@ -42,12 +42,12 @@ class HybridSearchInput(BaseModel):
 @tool(args_schema=HybridSearchInput)
 def hybrid_search_books(semantic_query: str=None, filters: BookFilters=None, sort_by: str = "relevance", limit: int = 10):
     """Search for books using both semantic similarity and structured filters like author, year, genre, etc."""
-    print(f"🔍 DEBUG - Performing hybrid search with query: {semantic_query}, filters: {filters}, sort_by: {sort_by}, limit: {limit}")
+    print(f"DEBUG - Performing hybrid search with query: {semantic_query}, filters: {filters}, sort_by: {sort_by}, limit: {limit}")
     filters_dict = filters.model_dump() if filters else {}
     res= asyncio.run(search_service.hybrid_search(semantic_query=semantic_query, filters=filters_dict, sort_by=sort_by, limit=limit))
     if len(res['books']) == 0:
-        return 'Không tìm thấy kết quả, hãy tìm kiếm trên Google đừng hỏi lại.'
-    return res['books']
+        return {"status": "not_found", "results": [], "message": "No results found"}
+    return {"status": "success", "results": res['books']}
     
 
 def search_books(query: str):
@@ -93,10 +93,14 @@ tools = [
 
 ]
 
-llm = ChatGoogleGenerativeAI(
-    model="gemini-2.0-flash",
-    google_api_key="AIzaSyBms2CQU-kPlnebjKquAwoaVxmPNjowlcw",
-    
+# llm = ChatGoogleGenerativeAI(
+#     model="gemini-2.0-flash",
+#     google_api_key="AIzaSyBms2CQU-kPlnebjKquAwoaVxmPNjowlcw", 
+# )
+
+llm = ChatDeepSeek(
+    model="deepseek-chat",
+    api_key= os.getenv('DEEPSEEK_API_KEY'),      
 )
 
 llm_with_tools = llm.bind_tools(tools)

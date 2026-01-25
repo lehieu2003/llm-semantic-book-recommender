@@ -8,7 +8,6 @@ from psycopg.rows import dict_row
 from contextlib import asynccontextmanager
 import logging
 from typing import AsyncGenerator
-
 from sqlalchemy import create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
@@ -17,9 +16,6 @@ logger = logging.getLogger(__name__)
 
 # Create SQLAlchemy declarative base
 Base = declarative_base()
-
-
-
 
 class DatabaseConnection:
     """Database connection manager for Supabase PostgreSQL"""

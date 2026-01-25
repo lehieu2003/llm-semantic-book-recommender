@@ -129,5 +129,5 @@ def guard_node(state: RAGState):
     return {"is_dangerous_input": False, "error_message": None}
 
 def check_continue_after_guard(state: RAGState) -> str:
-    print(f"🔍 DEBUG - Is dangerous input: {state['is_dangerous_input']}")
+    print(f"DEBUG - Is dangerous input: {state['is_dangerous_input']}")
     return "end" if state["is_dangerous_input"] else "continue"

@@ -40,7 +40,7 @@ class EmbeddingService:
             
         try:
             model_to_load = model_name or self.model_name
-            logger.info(f"🤖 Loading BERT model: {model_to_load}")
+            logger.info(f"BERT model: {model_to_load}")
             
             # Run in thread pool to avoid blocking the event loop
             loop = asyncio.get_event_loop()
@@ -50,11 +50,11 @@ class EmbeddingService:
             )
             
             self.model_name = model_to_load
-            logger.info(f"✅ BERT model loaded successfully: {model_to_load}")
+            logger.info(f"BERT model loaded successfully: {model_to_load}")
             return True
             
         except Exception as e:
-            logger.error(f"❌ Error loading BERT model: {e}")
+            logger.error(f"Error loading BERT model: {e}")
             return False
     
     async def get_embedding(self, text: str, use_cache: bool = True) -> Optional[List[float]]:
@@ -105,7 +105,7 @@ class EmbeddingService:
             return result
             
         except Exception as e:
-            logger.error(f"❌ Error generating embedding for text: {e}")
+            logger.error(f"Error generating embedding for text: {e}")
             return None
     
     async def get_embeddings_batch(
@@ -184,7 +184,7 @@ class EmbeddingService:
             return results
             
         except Exception as e:
-            logger.error(f"❌ Error generating batch embeddings: {e}")
+            logger.error(f"Error generating batch embeddings: {e}")
             return [None] * len(texts)
     
     def cosine_similarity(self, vec1: List[float], vec2: List[float]) -> float:
@@ -216,7 +216,7 @@ class EmbeddingService:
             return float(dot_product / (norm1 * norm2))
             
         except Exception as e:
-            logger.error(f"❌ Error calculating cosine similarity: {e}")
+            logger.error(f"Error calculating cosine similarity: {e}")
             return 0.0
     
     def _add_to_cache(self, text: str, embedding: List[float]) -> None:

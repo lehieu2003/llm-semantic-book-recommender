@@ -1,4 +1,3 @@
-import asyncio
 import json
 from app.services.llm.nodes.state import RAGState
 from app.services.llm.utils.db import get_db_conn
@@ -11,7 +10,7 @@ def save_chat_message(state: RAGState):
     content = state['input']
     metadata = None
     books = state['books']
-    print(f"🔍 DEBUG - Books: {len(books)}")
+    print(f"DEBUG - Books: {len(books)}")
     if not conn:
         return {}  # continue flow
 
@@ -57,7 +56,7 @@ def save_chat_message(state: RAGState):
             }
 
     except Exception as e:
-        print(f"❌ Error saving chat message: {e}")
+        print(f"Error saving chat message: {e}")
         return {"success": False, "error": str(e)}
     finally:
         conn.close()

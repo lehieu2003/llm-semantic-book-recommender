@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select
 from sqlalchemy.sql import text
 from app.models.entity import Book, BookEmbedding, EventStore, InteractionScore
+from app.services.bm25_scoring import get_bm25_scorer
 
 ###########################################
 # SCORE CALCULATION (keep as-is)
@@ -21,7 +22,7 @@ def calculate_score(events: List[EventStore]) -> float:
         if event.action == "add_to_favorite":
             base = 10
         elif event.action == "remove_from_favorite":
-            base = -5
+            base = -10
         elif event.action == "add_to_bookshelf":
             st = event.payload['status']
             if st == "read":
@@ -34,10 +35,10 @@ def calculate_score(events: List[EventStore]) -> float:
             base = -5
         elif event.action == "dwell":
             d = event.payload['dwell_seconds'] or int(0)
-            if d > 300:
+            if d > 180:
                 base = 3
             elif d > 60:
-                base = 1
+                base = 2
         elif event.action == "click_on_book":
             base = 1
         now = datetime.utcnow()
@@ -46,10 +47,10 @@ def calculate_score(events: List[EventStore]) -> float:
             created = created.replace(tzinfo=None)
 
         age_days = (now - created).total_seconds() / 86400
-        print("age_days: ", age_days)
         decay = math.pow(0.9, age_days / 30)
 
         total += base * decay
+        print(f"Event: {event.action}, Base: {base}, Age (days): {age_days:.2f}, Decay: {decay:.4f}, Total so far: {total:.4f}")
 
     return total
 
@@ -115,6 +116,92 @@ def batch_update_scores(session: Session):
     bulk_upsert_scores(session, rows)
 
 
+###########################################
+# BM25 ENHANCED BATCH UPDATE
+###########################################
+def batch_update_scores_with_bm25(session: Session):
+    """
+    Enhanced batch update using BM25 scoring for better recommendation diversity
+    """
+    print("batch_update_scores_with_bm25")
+    bm25_scorer = get_bm25_scorer()
+    
+    # Get BM25 scores for all interactions
+    bm25_scores = bm25_scorer.batch_calculate_bm25_scores(session)
+    print(f"Calculated BM25 scores for {len(bm25_scores)} interactions")
+    
+    rows = []
+    now = datetime.now()
+    
+    for user_id, book_id, bm25_score, _ in bm25_scores:
+        # Scale BM25 score to a reasonable range (0-100)
+        scaled_score = min(bm25_score * 10, 100.0)  # Adjust multiplier as needed
+        rows.append((user_id, book_id, scaled_score, now))
+    
+    if rows:
+        bulk_upsert_scores(session, rows)
+        print(f"Updated {len(rows)} interaction scores with BM25 weighting")
+
+
+def batch_update_scores_for_user_with_bm25(session: Session, user_id: UUID):
+    """
+    Enhanced single user batch update using BM25 scoring
+    """
+    print(f"batch_update_scores_for_user_with_bm25: {user_id}")
+    user_id = str(user_id)
+    events = get_recent_events_for_user(session, user_id)
+    
+    if not events:
+        print("No recent events found for user")
+        return
+    
+    # Group events by book
+    grouped: Dict[str, List[EventStore]] = {}
+    for evt in events:
+        book_id = evt.payload.get('book_id')
+        if book_id:
+            book_id_str = str(book_id)
+            if book_id_str not in grouped:
+                grouped[book_id_str] = []
+            grouped[book_id_str].append(evt)
+    
+    # Calculate base interaction scores
+    base_scores = {}
+    for book_id, book_events in grouped.items():
+        base_scores[book_id] = calculate_score(book_events)
+    
+    # Get BM25 scorer and calculate enhanced scores
+    bm25_scorer = get_bm25_scorer()
+    user_counts, avg_interactions = bm25_scorer.calculate_user_interaction_stats(session)
+    book_counts, total_users = bm25_scorer.calculate_book_popularity_stats(session)
+    
+    user_id_str = str(user_id)
+    user_interaction_count = user_counts.get(user_id_str, 1)
+    
+    rows = []
+    now = datetime.now()
+    
+    for book_id, base_score in base_scores.items():
+        book_user_count = book_counts.get(book_id, 1)
+        
+        # Calculate BM25 weight for this interaction
+        bm25_score = bm25_scorer.calculate_bm25_weight(
+            base_score,
+            user_interaction_count,
+            avg_interactions,
+            book_user_count,
+            total_users
+        )
+        
+        # Scale to reasonable range
+        final_score = min(bm25_score * 10, 100.0)
+        rows.append((user_id_str, book_id, final_score, now))
+    
+    if rows:
+        bulk_upsert_scores(session, rows)
+        print(f"Updated {len(rows)} scores for user {user_id} with BM25 weighting")
+
+
 def get_recent_events_for_user(session: Session, user_id: UUID):
     return session.execute(
         select(EventStore)
@@ -124,7 +211,7 @@ def get_recent_events_for_user(session: Session, user_id: UUID):
     
 def batch_update_scores_for_user(session: Session, user_id: UUID):
     events = get_recent_events_for_user(session, user_id)
-    grouped: Dict[str, List[EventStore]] = {}  # ✅ Chỉ cần 1 level vì đã biết user_id
+    grouped: Dict[str, List[EventStore]] = {}
     
     for evt in events:
         bid = evt.payload['book_id']
@@ -142,10 +229,11 @@ def batch_update_scores_for_user(session: Session, user_id: UUID):
 ###########################################
 # ORM: top books by interaction score
 ###########################################
-def get_top_books_for_user(session: Session, user_id: UUID, limit: int = 10):
+def get_top_books_for_user(session: Session, user_id: UUID, limit: int = 10, min_score: float = 0.0):
     return session.execute(
         select(InteractionScore)
         .where(InteractionScore.user_id == user_id)
+        .where(InteractionScore.score >= min_score)
         .order_by(InteractionScore.score.desc())
         .limit(limit)
     ).scalars().all()
@@ -154,9 +242,9 @@ def get_top_books_for_user(session: Session, user_id: UUID, limit: int = 10):
 ###########################################
 # ORM: get embeddings for top books
 ###########################################
-def get_top_books_for_user_with_embedding(session: Session, user_id: UUID, limit: int = 10):
+def get_top_books_for_user_with_embedding(session: Session, user_id: UUID, limit: int = 10, min_score: float = 0.0):
 
-    top_books = get_top_books_for_user(session, user_id, limit)
+    top_books = get_top_books_for_user(session, user_id, limit, min_score)
 
     if not top_books:
         return []

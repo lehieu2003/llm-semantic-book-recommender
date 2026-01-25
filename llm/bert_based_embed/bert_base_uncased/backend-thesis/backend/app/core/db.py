@@ -25,7 +25,7 @@ async def initialize_db():
     # await bookshelf_service.create_bookshelf_table()
     # await favorite_service.create_favorites_table()
     
-    print("✅ Database tables initialized successfully!")
+    print("Database tables initialized successfully!")
 
 # Rename initialize_db to init_db to match import in __init__.py
 init_db = initialize_db

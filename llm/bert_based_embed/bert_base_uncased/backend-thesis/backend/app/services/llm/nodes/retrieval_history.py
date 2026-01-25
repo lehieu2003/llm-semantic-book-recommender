@@ -10,7 +10,7 @@ def retrieval_history(state: RAGState):
         raise Exception("Database connection failed")
     
     session_id = state['session_id']
-    print(f"🔍 DEBUG - Session ID 2: {session_id}")
+    print(f"DEBUG - Session ID 2: {session_id}")
 
     history = []
     with conn.cursor() as cur:

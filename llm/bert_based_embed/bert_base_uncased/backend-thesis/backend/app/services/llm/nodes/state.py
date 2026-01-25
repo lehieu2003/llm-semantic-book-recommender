@@ -1,8 +1,6 @@
 from typing import Any, List, Optional
 from typing import TypedDict
-
 from langchain_core.messages.ai import AIMessage
-
 
 class RAGState(TypedDict):
     input: str

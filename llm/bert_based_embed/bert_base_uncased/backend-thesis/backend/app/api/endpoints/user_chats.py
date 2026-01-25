@@ -133,7 +133,8 @@ async def update_connection(
     """
     Update a connection status (accept, reject).
     
-    Only the target user can accept or reject a connection request.
+    Only the target user (the one who received the request) can accept or reject.
+    You can check if you have permission by looking at the 'can_accept_reject' field in GET /connections response.
     """
     try:
         connection = user_chat_service.update_connection_status(
@@ -146,7 +147,11 @@ async def update_connection(
             raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Connection not found")
         return connection
     except ValueError as e:
-        raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail=str(e))
+        # Provide more detailed error message
+        error_msg = str(e)
+        if "Only the target user" in error_msg:
+            error_msg = "You can only accept/reject connection requests sent TO you (where you are the target), not requests you sent to others."
+        raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail=error_msg)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to update connection: {str(e)}")
 
@@ -161,12 +166,21 @@ async def get_connections(
     Get connections for the current user.
     
     Status options:
-    - 'pending': Returns friend requests that current user received (waiting for response)
+    - 'pending': Returns friend requests that current user RECEIVED (where current_user is the TARGET, waiting for your response)
+      * Only these requests can be accepted/rejected by you
+      * Response includes 'can_accept_reject': true field
+      * Response includes 'is_current_user_target': true field
     - 'accepted': Returns confirmed friends (accepted connections)
     - None: Returns all connections regardless of status
     
-    For 'pending' requests, the response includes the sender's information.
-    For 'accepted' connections, the response includes the friend's information.
+    For 'pending' requests, the response includes:
+    - other_user: Information about the person who sent you the request
+    - can_accept_reject: Boolean indicating if you can accept/reject this request
+    - is_current_user_target: Boolean indicating if you are the target (receiver) 
+    - is_current_user_sender: Boolean indicating if you are the sender
+    
+    NOTE: Requests you SENT to others (where you are the sender) are NOT included in pending status.
+    To see requests you sent, use status=None or check the search_users endpoint.
     """
     try:
         # Validate status parameter
@@ -181,11 +195,39 @@ async def get_connections(
             ensure_uuid(current_user["user_id"]), 
             status
         )
+        
+        # Debug logging
+        print(f"[DEBUG] get_connections endpoint: status={status}, current_user={current_user['user_id']}, result_count={len(result)}")
+        for conn in result:
+            print(f"[DEBUG] Connection response: id={conn['id']}, can_accept_reject={conn.get('can_accept_reject')}, is_current_user_target={conn.get('is_current_user_target')}")
+        
         return result
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get connections: {str(e)}")
+
+
+@router.get("/connections/sent", response_model=List[Dict[str, Any]])
+async def get_sent_connection_requests(
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Get connection requests that current user has SENT to others.
+    
+    Returns pending requests where current_user is the SENDER (not the target).
+    These requests are waiting for the other user to accept/reject.
+    You cannot accept/reject these requests yourself.
+    """
+    try:
+        return user_chat_service.get_user_connections(
+            db, 
+            ensure_uuid(current_user["user_id"]), 
+            status="sent"
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get sent requests: {str(e)}")
 
 @router.get("/connections/with/{user_id}", response_model=Optional[schemas.UserConnection])
 async def get_connection_with_user(

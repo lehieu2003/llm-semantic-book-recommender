@@ -72,21 +72,21 @@ from app.core.database import engine, Base
 @app.on_event("startup")
 async def startup_db_client():
     """Initialize database tables and services on startup."""
-    logger.info("🚀 Starting up Book Recommendation API...")
+    logger.info("Starting up Book Recommendation API...")
     
     # Create SQLAlchemy tables
-    logger.info("📊 Creating SQLAlchemy tables...")
+    logger.info("Creating SQLAlchemy tables...")
     # Base.metadata.create_all(bind=engine)
     
     # Initialize database
-    logger.info("📊 Initializing database...")
+    logger.info("Initializing database...")
     await initialize_db()
     
     # Initialize BERT model
-    logger.info("🤖 Initializing BERT embedding model...")
+    logger.info("Initializing BERT embedding model...")
     init_bert_model()
     
-    logger.info("🎉 Startup completed successfully!")
+    logger.info("Startup completed successfully!")
 
 # Root endpoint
 @app.get("/")
