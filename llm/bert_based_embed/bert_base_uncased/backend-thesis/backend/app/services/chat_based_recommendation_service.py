@@ -30,7 +30,7 @@ class ChatBasedRecommendationService:
     def get_db_conn(self):
         """Get database connection"""
         try:
-            logger.info("🔗 Attempting database connection for chat-based recommendations...")
+            logger.info("Attempting database connection for chat-based recommendations...")
             conn = psycopg.connect(
                 host=settings.DB_HOST,
                 dbname=settings.DB_NAME,
@@ -38,10 +38,10 @@ class ChatBasedRecommendationService:
                 password=settings.DB_PASS,
                 port=settings.DB_PORT
             )
-            logger.info("✅ Database connection established successfully")
+            logger.info("Database connection established successfully")
             return conn
         except Exception as e:
-            logger.error(f"❌ Error connecting to DB: {e}")
+            logger.error(f"Error connecting to DB: {e}")
             return None
 
     async def get_chat_based_recommendations(
@@ -64,7 +64,7 @@ class ChatBasedRecommendationService:
             Dict containing recommendations and metadata
         """
         try:
-            logger.info(f"🔍 Getting conversation-based recommendations for conversation: {conversation_id}")
+            logger.info(f"Getting conversation-based recommendations for conversation: {conversation_id}")
             
             # 1. Extract book shares + messages from THIS conversation only
             conversation_data = await self._get_conversation_book_shares_and_messages(conversation_id, days_back)
@@ -104,7 +104,7 @@ class ChatBasedRecommendationService:
                 exclude_books=[share['book_id'] for share in conversation_data]
             )
             
-            logger.info(f"✅ Generated {len(recommendations)} conversation-based recommendations")
+            logger.info(f"Generated {len(recommendations)} conversation-based recommendations")
             
             return {
                 "success": True,
@@ -189,11 +189,11 @@ class ChatBasedRecommendationService:
                         'is_group': row[13]
                     })
                 
-                logger.info(f"📚 Found {len(conversation_data)} book shares + messages in conversation")
+                logger.info(f"Found {len(conversation_data)} book shares + messages in conversation")
                 return conversation_data
                 
         except Exception as e:
-            logger.error(f"❌ Error fetching conversation data: {e}")
+            logger.error(f"Error fetching conversation data: {e}")
             return []
         finally:
             conn.close()
@@ -235,11 +235,11 @@ class ChatBasedRecommendationService:
                         'sender_id': row[2]
                     })
                 
-                logger.info(f"💬 Found {len(context_messages)} context messages")
+                logger.info(f"Found {len(context_messages)} context messages")
                 return context_messages
                 
         except Exception as e:
-            logger.error(f"❌ Error fetching conversation context: {e}")
+            logger.error(f"Error fetching conversation context: {e}")
             return []
         finally:
             conn.close()
@@ -290,11 +290,11 @@ Summary:
             )
             
             summary = response.choices[0].message.content.strip()
-            logger.info(f"📝 Generated conversation summary: {len(summary)} characters")
+            logger.info(f"Generated conversation summary: {len(summary)} characters")
             
             # Print full summary for debugging
             print("\n" + "="*80)
-            print("🤖 FULL CONVERSATION SUMMARY:")
+            print("FULL CONVERSATION SUMMARY:")
             print("="*80)
             print(summary)
             print("="*80 + "\n")
@@ -302,7 +302,7 @@ Summary:
             return summary
             
         except Exception as e:
-            logger.error(f"❌ Error generating conversation summary: {e}")
+            logger.error(f"Error generating conversation summary: {e}")
             return None
 
     def _build_book_sharing_context(self, conversation_data: List[Dict]) -> str:
@@ -379,34 +379,34 @@ Book Share {i}:
         
         try:
             # Generate embedding for the conversation summary
-            logger.info("🔄 Generating embedding for conversation summary...")
+            logger.info("Generating embedding for conversation summary...")
             
             # Print detailed info about summary processing
             print("\n" + "="*60)
-            print("🔤 CONVERSATION SUMMARY → EMBEDDING PROCESSING:")
+            print("CONVERSATION SUMMARY → EMBEDDING PROCESSING:")
             print("="*60)
-            print(f"📝 Original Summary Length: {len(conversation_summary)} characters")
-            print(f"📄 Summary Content Preview:")
+            print(f"Original Summary Length: {len(conversation_summary)} characters")
+            print(f"Summary Content Preview:")
             print(f"'{conversation_summary[:300]}...'")
             print("-" * 60)
             
             # Extract key terms for debugging
             key_terms = self._extract_key_terms_from_summary(conversation_summary)
-            print(f"🔑 Extracted Key Terms: {key_terms}")
+            print(f"Extracted Key Terms: {key_terms}")
             print("-" * 60)
             
             # Generate embedding
-            print("🤖 Calling embedding service...")
+            print("Calling embedding service...")
             summary_embedding = await self.embedding_service.get_embedding(conversation_summary)
             
             if summary_embedding:
-                print(f"✅ Embedding Generated Successfully!")
-                print(f"📊 Embedding Vector Info:")
+                print(f"Embedding Generated Successfully!")
+                print(f"Embedding Vector Info:")
                 print(f"   - Dimension: {len(summary_embedding)}")
                 print(f"   - Sample values: {summary_embedding[:5]}")
                 print(f"   - Vector norm: {sum(x**2 for x in summary_embedding)**0.5:.4f}")
             else:
-                print("❌ Failed to generate embedding")
+                print("Failed to generate embedding")
                 print("="*60 + "\n")
                 logger.error("Failed to generate embedding for conversation summary")
                 return []
@@ -418,17 +418,17 @@ Book Share {i}:
                 return []
             
             # Use existing semantic search with the summary embedding
-            logger.info("🔍 Searching for similar books using semantic search...")
+            logger.info("Searching for similar books using semantic search...")
             
             # First try direct embedding search if available
             try:
-                print(f"🎯 Searching with threshold 0.3 for better results...")
+                print(f"Searching with threshold 0.3 for better results...")
                 search_results = await self.search_service.semantic_search_by_embedding(
                     embedding=summary_embedding,
                     limit=limit * 3,  # Get more results for filtering
                     threshold=0.3  # Lower threshold for better recall
                 )
-                print(f"🔍 Found {len(search_results)} initial search results")
+                print(f"Found {len(search_results)} initial search results")
             except AttributeError:
                 # Fallback to text-based semantic search
                 logger.info("Using fallback text-based semantic search...")
@@ -440,20 +440,20 @@ Book Share {i}:
             
             # Filter out books the user has already shared
             exclude_books = exclude_books or []
-            print(f"📋 Books to exclude: {exclude_books}")
+            print(f"Books to exclude: {exclude_books}")
             
             filtered_results = [
                 book for book in search_results 
                 if book.get('isbn13') not in exclude_books
             ]
-            print(f"✅ After filtering: {len(filtered_results)} books remaining")
+            print(f"After filtering: {len(filtered_results)} books remaining")
             
             # Return top results
             recommendations = filtered_results[:limit]
             
             # Debug: Print similarity scores
             for i, rec in enumerate(recommendations, 1):
-                print(f"📖 Recommendation {i}: {rec.get('title', 'N/A')} (Score: {rec.get('similarity_score', 0):.3f})")
+                print(f"Recommendation {i}: {rec.get('title', 'N/A')} (Score: {rec.get('similarity_score', 0):.3f})")
             
             # Enhance with recommendation reasoning
             for rec in recommendations:
@@ -461,11 +461,11 @@ Book Share {i}:
                 rec['recommendation_method'] = 'chat_based_rag'
                 rec['confidence_score'] = rec.get('similarity_score', 0.0)
             
-            logger.info(f"📖 Retrieved {len(recommendations)} book recommendations")
+            logger.info(f"Retrieved {len(recommendations)} book recommendations")
             return recommendations
             
         except Exception as e:
-            logger.error(f"❌ Error retrieving similar books: {e}")
+            logger.error(f"Error retrieving similar books: {e}")
             return []
 
     async def get_conversation_based_recommendations(

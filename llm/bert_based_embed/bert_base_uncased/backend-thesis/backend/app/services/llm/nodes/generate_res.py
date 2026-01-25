@@ -43,7 +43,7 @@ def generate_res(state: RAGState):
     # for msg in messages:
     #     all_text += msg['content'] + "\n"
     # all_text += system_prompt
-    # print(f"🔍 DEBUG - Total tokens in messages: {len(encoding.encode(all_text))}")
+    # print(f"DEBUG - Total tokens in messages: {len(encoding.encode(all_text))}")
     
     last_user_idx = None
     for i in range(len(messages) - 1, -1, -1):

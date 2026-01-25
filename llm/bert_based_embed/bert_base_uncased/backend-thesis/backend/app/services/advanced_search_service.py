@@ -390,7 +390,7 @@ class AdvancedSearchService:
                         }
                         books.append(book)
                         
-                    logger.info(f"✅ Embedding-based search found {len(books)} results")
+                    logger.info(f"Embedding-based search found {len(books)} results")
                     return books
                     
             except Exception as e:

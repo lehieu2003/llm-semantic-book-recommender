@@ -417,7 +417,7 @@ def chat_with_bot(message: str, history: list) -> tuple:
     elif intent == "book_recommendation":
         # Show loading message for first database use
         if vector_db is None:
-            bot_response = "🔍 Loading BERT model and creating embeddings database for the first time, please wait..."
+            bot_response = "Loading BERT model and creating embeddings database for the first time, please wait..."
             history.append([message, bot_response])
             # Load the database
             load_embeddings_db()
@@ -443,7 +443,7 @@ def chat_with_bot(message: str, history: list) -> tuple:
     elif intent == "book_info":
         # Show loading message for first LLM use
         if text_generator is None:
-            bot_response = "🤖 Loading AI model for the first time, please wait..."
+            bot_response = "Loading AI model for the first time, please wait..."
             history.append([message, bot_response])
             # Load the model
             load_llm_model()
@@ -467,7 +467,7 @@ def chat_with_bot(message: str, history: list) -> tuple:
     else:
         # General conversation - may need LLM
         if text_generator is None:
-            bot_response = "🤖 Loading AI model for the first time, please wait..."
+            bot_response = "Loading AI model for the first time, please wait..."
             history.append([message, bot_response])
             # Load the model
             load_llm_model()

@@ -107,7 +107,7 @@ def verify_migration():
     """Verify that the migration was successful"""
     conn = None
     try:
-        print("\n🔍 Verifying migration...")
+        print("\nVerifying migration...")
         conn = get_db_connection()
         with conn.cursor() as cur:
             # Check if enum type exists

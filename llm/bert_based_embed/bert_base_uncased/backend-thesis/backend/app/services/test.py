@@ -15,13 +15,13 @@ def inspect_enhanced_matrix(matrix_path: str = "../../data/enhanced_user_item_ma
         return
     
     try:
-        print(f"🔍 Loading matrix from: {matrix_path}")
+        print(f"Loading matrix from: {matrix_path}")
         print("=" * 60)
         
         with open(matrix_path, 'rb') as f:
             data = pickle.load(f)
         
-        print("📊 MATRIX COMPONENTS:")
+        print("MATRIX COMPONENTS:")
         print("-" * 30)
         
         # Check what keys are available
