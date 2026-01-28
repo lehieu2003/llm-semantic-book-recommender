@@ -1,8 +1,6 @@
-import asyncio
 import json
 from app.services.llm.model import llm
 from app.services.llm.nodes.state import RAGState
-from app.services.llm.utils.db import get_db_conn
 
 
 def classify_query(state: RAGState):

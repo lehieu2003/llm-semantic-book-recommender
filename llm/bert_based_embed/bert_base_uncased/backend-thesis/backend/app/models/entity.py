@@ -378,19 +378,6 @@ class PasswordReset(Base):
     # Relationships
     user: Mapped["User"] = relationship(back_populates="password_reset")
 
-
-# CREATE TABLE user_similarity (
-#     user_id_1 UUID NOT NULL,
-#     user_id_2 UUID NOT NULL,
-#     similarity_score FLOAT NOT NULL,
-#     updated_at TIMESTAMP DEFAULT NOW(),
-#     PRIMARY KEY (user_id_1, user_id_2),
-#     CHECK (user_id_1 < user_id_2)  -- Tránh duplicate (A,B) và (B,A)
-# );
-
-# CREATE INDEX idx_user_sim_1 ON user_similarity(user_id_1, similarity_score DESC);
-# CREATE INDEX idx_user_sim_2 ON user_similarity(user_id_2, similarity_score DESC);
-
 class UserSimilarityBehavior(Base):
     __tablename__ = "user_similarity_behavior"
     __table_args__ = (

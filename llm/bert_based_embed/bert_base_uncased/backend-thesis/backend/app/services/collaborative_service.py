@@ -1,12 +1,10 @@
-from typing import List, Dict, Any, Optional, Tuple, Set
+from typing import List, Dict, Any
 import numpy as np
 import logging
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime
 from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.feature_extraction.text import TfidfVectorizer
 from app.core.database import get_db_connection
-from app.schemas.book import Book
 
 logger = logging.getLogger(__name__)
 
@@ -238,20 +236,29 @@ class CollaborativeFilteringService:
                             WHERE r.isbn13 NOT IN (
                                 SELECT isbn13 FROM ratings WHERE user_id = %s
                             )
+                        ),
+                        book_ratings AS (
+                            SELECT 
+                                isbn13,
+                                AVG(rating) as avg_rating
+                            FROM ratings
+                            GROUP BY isbn13
                         )
                         SELECT 
-                            isbn13,
-                            title,
-                            authors,
-                            thumbnail,
-                            description,
-                            SUM(similarity * (rating - user_baseline)) as numerator,
-                            SUM(ABS(similarity)) as denominator,
+                            cb.isbn13,
+                            cb.title,
+                            cb.authors,
+                            cb.thumbnail,
+                            cb.description,
+                            COALESCE(br.avg_rating, 0) as average_rating,
+                            SUM(cb.similarity * (cb.rating - cb.user_baseline)) as numerator,
+                            SUM(ABS(cb.similarity)) as denominator,
                             COUNT(*) as num_similar_users
-                        FROM candidate_books
-                        GROUP BY isbn13, title, authors, thumbnail, description
-                        HAVING SUM(ABS(similarity)) > 0 AND COUNT(*) >= 2
-                        ORDER BY (SUM(similarity * (rating - user_baseline)) / SUM(ABS(similarity))) DESC
+                        FROM candidate_books cb
+                        LEFT JOIN book_ratings br ON cb.isbn13 = br.isbn13
+                        GROUP BY cb.isbn13, cb.title, cb.authors, cb.thumbnail, cb.description, br.avg_rating
+                        HAVING SUM(ABS(cb.similarity)) > 0 AND COUNT(*) >= 2
+                        ORDER BY (SUM(cb.similarity * (cb.rating - cb.user_baseline)) / SUM(ABS(cb.similarity))) DESC
                         LIMIT %s
                     """
                     
@@ -272,6 +279,7 @@ class CollaborativeFilteringService:
                         "authors": row['authors'],
                         "thumbnail": row['thumbnail'],
                         "description": row['description'],
+                        "average_rating": float(row['average_rating']) if row['average_rating'] else None,
                         "similarity": similarity_score,
                         "predicted_rating": predicted_rating,
                         "num_similar_users": row['num_similar_users']

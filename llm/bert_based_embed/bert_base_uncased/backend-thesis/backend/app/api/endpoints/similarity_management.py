@@ -16,7 +16,6 @@ async def compute_item_similarities(
     threshold: float = Query(0.1, ge=0.01, le=0.9, description="Minimum similarity threshold to store"),
     run_in_background: bool = Query(True, description="Run computation in background"),
     collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
-    current_user: User = Depends(get_current_user)
 ):
     """
     Compute item-item similarities based on user ratings.
@@ -44,7 +43,6 @@ async def compute_user_similarities(
     threshold: float = Query(0.1, ge=0.01, le=0.9, description="Minimum similarity threshold to store"),
     run_in_background: bool = Query(True, description="Run computation in background"),
     collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
-    current_user: User = Depends(get_current_user)
 ):
     """
     Compute user-user similarities based on rating patterns.
@@ -73,7 +71,6 @@ async def compute_all_similarities(
     user_threshold: float = Query(0.1, ge=0.01, le=0.9, description="Minimum similarity threshold for users"),
     run_in_background: bool = Query(True, description="Run computation in background"),
     collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
-    current_user: User = Depends(get_current_user)
 ):
     """
     Compute both item and user similarities.
@@ -100,7 +97,6 @@ async def compute_all_similarities(
 @router.get("/status")
 async def get_similarity_status(
     collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
-    current_user: User = Depends(get_current_user)
 ):
     """
     Get the current status of similarity computations including last update times.
@@ -111,8 +107,6 @@ async def get_similarity_status(
 @router.delete("/clear")
 async def clear_similarities(
     similarity_type: str = Query("all", regex="^(items|users|all)$", description="Type of similarities to clear"),
-    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
-    current_user: User = Depends(get_current_user)
 ):
     """
     Clear stored similarities. Use with caution as this will disable recommendations until recomputed.
@@ -150,10 +144,7 @@ async def clear_similarities(
         raise HTTPException(status_code=500, detail=f"Error clearing similarities: {str(e)}")
 
 @router.get("/statistics")
-async def get_similarity_statistics(
-    collaborative_service: CollaborativeFilteringService = Depends(get_collaborative_service),
-    current_user: User = Depends(get_current_user)
-):
+async def get_similarity_statistics():
     """
     Get detailed statistics about similarities and recommendations performance.
     """
@@ -231,9 +222,7 @@ async def get_similarity_statistics(
 
 # Scheduler Management Endpoints
 @router.post("/cancel-computation")
-async def cancel_current_computation(
-    current_user: User = Depends(get_current_user)
-):
+async def cancel_current_computation():
     """
     Emergency endpoint to cancel/restart server to stop stuck computations.
     This is a temporary solution - in production you'd want proper task cancellation.
@@ -260,7 +249,6 @@ async def cancel_current_computation(
 @router.post("/scheduler/start")
 async def start_scheduler(
     scheduler_service: SimilaritySchedulerService = Depends(get_scheduler_service),
-    current_user: User = Depends(get_current_user)
 ):
     """
     Start the automatic similarity update scheduler.
@@ -281,7 +269,6 @@ async def start_scheduler(
 @router.post("/scheduler/stop")
 async def stop_scheduler(
     scheduler_service: SimilaritySchedulerService = Depends(get_scheduler_service),
-    current_user: User = Depends(get_current_user)
 ):
     """Stop the automatic similarity update scheduler."""
     try:
@@ -299,7 +286,6 @@ async def force_scheduler_update(
     background_tasks: BackgroundTasks,
     run_in_background: bool = Query(True, description="Run forced update in background"),
     scheduler_service: SimilaritySchedulerService = Depends(get_scheduler_service),
-    current_user: User = Depends(get_current_user)
 ):
     """Force an immediate similarity update regardless of schedule."""
     try:
@@ -322,7 +308,6 @@ async def force_scheduler_update(
 @router.get("/scheduler/status")
 async def get_scheduler_status(
     scheduler_service: SimilaritySchedulerService = Depends(get_scheduler_service),
-    current_user: User = Depends(get_current_user)
 ):
     """Get the current status of the similarity scheduler."""
     return {

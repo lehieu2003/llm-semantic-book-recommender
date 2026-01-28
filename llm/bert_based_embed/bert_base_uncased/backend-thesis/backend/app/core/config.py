@@ -8,6 +8,7 @@ dotenv.load_dotenv()
 API_KEY = os.getenv("API_KEY")
 SEARCH_ENGINE_ID = os.getenv("SEARCH_ENGINE_ID")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY")
 
 
 class Settings(BaseSettings):
@@ -33,7 +34,7 @@ class Settings(BaseSettings):
     # Supabase settings
     SUPABASE_URL: str = os.getenv("SUPABASE_URL")
     SUPABASE_KEY: str = os.getenv("SUPABASE_KEY")
-    LITELLM_API_KEY: Optional[str] = None
+    DEEPSEEK_API_KEY: Optional[str] = DEEPSEEK_API_KEY
     
     # Database settings
     DB_HOST: str = "db.gprayrwxepherjifncqm.supabase.co"
@@ -50,7 +51,6 @@ class Settings(BaseSettings):
     # Google OAuth Settings
     GOOGLE_CLIENT_ID: Optional[str] = None
     GOOGLE_CLIENT_SECRET: Optional[str] = None
-    # GOOGLE_REDIRECT_URI: str = "https://gprayrwxepherjifncqm.supabase.co/auth/v1/callback"
     
     # Server settings
     BASE_URL: str = "http://localhost:8000"
@@ -79,10 +79,6 @@ class Settings(BaseSettings):
     # Embedding cache settings
     EMBEDDING_CACHE_SIZE: int = 1000
     EMBEDDING_BATCH_SIZE: int = 32
-    
-    # Chat settings
-    MAX_CHAT_HISTORY: int = 100
-    CHAT_CONTEXT_WINDOW: int = 5  # Number of recent messages to include in context
     
     class Config:
         env_file = ".env"

@@ -1,5 +1,3 @@
-import asyncio
-import datetime
 import json
 from app.services.llm.nodes.state import RAGState
 from app.services.llm.utils.db import get_db_conn
@@ -9,7 +7,7 @@ def save_user_input(state: RAGState):
     if not conn:
         raise Exception("Database connection failed")
     session_id = state['session_id']
-    print(f"🔍 DEBUG - Session ID: {session_id}")
+    print(f"DEBUG - Session ID: {session_id}")
     user_id = state['user_id']
     content = state['input']
     with conn.cursor() as cur:
@@ -22,7 +20,7 @@ def save_user_input(state: RAGState):
             (session_id, "user", content, user_id)
         )
         message = cur.fetchone()
-        print(f"🔍 DEBUG - Saved user input: {message}")
+        print(f"DEBUG - Saved user input: {message}")
         conn.commit()
         return {
         

@@ -234,10 +234,19 @@ async def get_recent_behavior(
     db: Session = Depends(get_db_session)
 ):
     """
-    Get recent behavior for a user.
+    Recommend books based on recent behavior for a user (content-based).
+    Only considers books with interaction score >= 10.
     """
-    top_books = get_top_books_for_user_with_embedding(db, str(current_user['user_id']), limit)
+    top_books = get_top_books_for_user_with_embedding(db, str(current_user['user_id']), limit, min_score=10.0)
+    
+    if not top_books:
+        return []
+    
     avg = average_embedding(top_books)
+    
+    if not avg:
+        return []
+    
     similar_books = get_similar_books(db, avg, limit)
     # todo: filter out books that are already in the top books
     return similar_books
@@ -250,7 +259,7 @@ async def get_similar_behavior(
     db: Session = Depends(get_db_session)
 ):
     """
-    Get similar behavior for a user.
+    Get similar behavior for a user (collaborative filtering).
     """
     similar_users = get_similar_users_from_db(db, user_id, top_k=20)
     if not similar_users:
@@ -260,7 +269,7 @@ async def get_similar_behavior(
         db,
         similar_users,
         user_id,
-        min_score=5.0
+        min_score=10.0
     )
     if not recommended_books:
         print("No recommendations from similar users")

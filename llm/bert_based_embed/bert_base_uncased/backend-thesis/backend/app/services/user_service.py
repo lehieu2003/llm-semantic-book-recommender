@@ -730,16 +730,38 @@ class UserService:
                     if not existing_user[6]:  # Check is_active
                         return {"success": False, "error": "Account is deactivated"}
                     
-                    # Update last login
-                    cur.execute(
-                        """
-                        UPDATE users 
-                        SET last_login = CURRENT_TIMESTAMP,
-                            avatar_url = COALESCE(%s, avatar_url)
-                        WHERE user_id = %s
-                        """,
-                        (avatar_url, existing_user[0])
+                    # Check if we should update avatar_url
+                    # Only update if user doesn't have avatar OR current avatar is still from Google
+                    current_avatar = existing_user[5]
+                    should_update_avatar = (
+                        not current_avatar or  # No avatar yet
+                        current_avatar.startswith("https://lh3.googleusercontent.com")  # Still using Google avatar
                     )
+                    
+                    if should_update_avatar and avatar_url:
+                        # Update last login and avatar
+                        cur.execute(
+                            """
+                            UPDATE users 
+                            SET last_login = CURRENT_TIMESTAMP,
+                                avatar_url = %s
+                            WHERE user_id = %s
+                            """,
+                            (avatar_url, existing_user[0])
+                        )
+                        final_avatar = avatar_url
+                    else:
+                        # Update only last login, preserve custom avatar
+                        cur.execute(
+                            """
+                            UPDATE users 
+                            SET last_login = CURRENT_TIMESTAMP
+                            WHERE user_id = %s
+                            """,
+                            (existing_user[0],)
+                        )
+                        final_avatar = current_avatar
+                    
                     conn.commit()
                     
                     user_data = {
@@ -748,7 +770,7 @@ class UserService:
                         "email": existing_user[2],
                         "full_name": existing_user[3],
                         "role": existing_user[4],
-                        "avatar_url": avatar_url or existing_user[5]
+                        "avatar_url": final_avatar
                     }
                 
                 else:

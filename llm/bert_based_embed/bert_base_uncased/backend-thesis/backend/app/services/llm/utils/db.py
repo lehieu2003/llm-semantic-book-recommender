@@ -1,7 +1,6 @@
 import psycopg2
 from app.core.config import settings
 
-
 def get_db_conn():
     return psycopg2.connect(
         host=settings.DB_HOST,

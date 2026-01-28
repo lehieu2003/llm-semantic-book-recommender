@@ -48,7 +48,7 @@ def clear_fake_data():
             cur.execute("SELECT COUNT(*) FROM favorites")
             favorites_count = cur.fetchone()[0]
             
-            print(f"📊 Trước khi xóa: {bookshelf_count} bookshelf entries, {favorites_count} favorites entries")
+            print(f"Trước khi xóa: {bookshelf_count} bookshelf entries, {favorites_count} favorites entries")
             
             # Xóa tất cả dữ liệu từ bookshelf
             print("🗑️ Xóa dữ liệu từ bảng bookshelf...")

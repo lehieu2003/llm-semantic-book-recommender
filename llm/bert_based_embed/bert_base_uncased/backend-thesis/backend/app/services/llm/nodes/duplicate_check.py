@@ -1,115 +1,132 @@
-import asyncio
-from difflib import SequenceMatcher
 from app.services.llm.nodes.state import RAGState
 from app.services.llm.utils.db import get_db_conn
+import re
+from difflib import SequenceMatcher
 
 
-def _calculate_similarity(self, query1: str, query2: str) -> float:
-    """Calculate similarity between two queries"""
-    norm_q1 = self._normalize_query(query1)
-    norm_q2 = self._normalize_query(query2)
-    return SequenceMatcher(None, norm_q1, norm_q2).ratio()
+def normalize_query(text: str) -> str:
+    text = text.lower().strip()
+    text = re.sub(r"[^\w\s]", "", text)
+    text = re.sub(r"\s+", " ", text)
+    return text
+
+
+def calculate_similarity(q1: str, q2: str) -> float:
+    q1 = normalize_query(q1)
+    q2 = normalize_query(q2)
+    return SequenceMatcher(None, q1, q2).ratio()
 
 
 def duplicate_check(state: RAGState):
     conn = get_db_conn()
     if not conn:
-        return {}  # continue flow
-    session_id = state['session_id']
-    user_message = state['input']
+        return None  # tiếp tục flow
+
+    session_id = state["session_id"]
+    user_message = state["input"]
+
     WINDOW_MINUTES = 5
     SIMILARITY_THRESHOLD = 0.85
-    # Check if message is a short confirmation/affirmation
-    message_lower = user_message.lower().strip()
-    is_confirmation = message_lower in [
-        "có", "yes", "y", "đúng", "đúng vậy", "chính xác", "ok", "ừ", "oke", "okay"]
-    is_negation = message_lower in [
-        "không", "no", "n", "không phải", "sai", "chưa"]
+
+    msg = user_message.lower().strip()
+
+    confirmations = {
+        "có", "yes", "y", "đúng", "đúng vậy", "chính xác",
+        "ok", "oke", "okay", "ừ"
+    }
+    negations = {
+        "không", "no", "n", "không phải", "sai", "chưa"
+    }
+
+    is_confirmation = msg in confirmations
+    is_negation = msg in negations
 
     try:
         with conn.cursor() as cur:
-            # First check if this is a response to a question from the bot
+
+            # =====================================================
+            # A. CONFIRM / REJECT FLOW
+            # =====================================================
             if is_confirmation or is_negation:
-                # Get the last bot message to see if it contains a question
                 cur.execute("""
                     SELECT message_content, intent_data
                     FROM chat_messages_rag
                     WHERE session_id = %s
-                        AND message_type = 'assistant'
-                        AND created_at = (
-                        SELECT MAX(created_at)
-                        FROM chat_messages_rag
-                        WHERE session_id = %s
-                            AND message_type = 'assistant'
-                        )
-                """, (session_id, session_id))
+                      AND message_type = 'assistant'
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                """, (session_id,))
 
-                last_bot_message = cur.fetchone()
-                if last_bot_message:
-                    bot_content = last_bot_message[0]
-                    bot_metadata = last_bot_message[1]
+                row = cur.fetchone()
+                if row:
+                    bot_content, bot_metadata = row
 
-                    # Check if the last bot message ended with a question
-                    has_question = any(marker in bot_content.lower() for marker in [
-                        "?", "bạn có muốn", "bạn muốn", "có muốn", "bạn có cần", "bạn cần"
-                    ])
+                    has_question = (
+                        "?" in bot_content or
+                        any(k in bot_content.lower() for k in [
+                            "bạn có muốn",
+                            "bạn muốn",
+                            "bạn cần",
+                            "có muốn"
+                        ])
+                    )
 
                     if has_question:
                         return {
-                            "is_confirmation_response": True,
+                            "type": "confirmation_response",
                             "confirmed": is_confirmation,
                             "rejected": is_negation,
                             "last_bot_message": bot_content,
                             "last_bot_metadata": bot_metadata
                         }
 
-            # Regular similar query check
+            # =====================================================
+            # B. DUPLICATE QUERY CHECK
+            # =====================================================
             cur.execute("""
                 SELECT 
-                    m1.message_content,
-                    m2.message_content as bot_response,
+                    m1.message_content AS user_query,
+                    m2.message_content AS bot_response,
                     m2.intent_data,
                     m1.created_at
                 FROM chat_messages_rag m1
-                LEFT JOIN chat_messages_rag m2 ON m1.session_id = m2.session_id 
-                    AND m2.created_at > m1.created_at 
-                    AND m2.message_type = 'assistant'
-                    AND m2.created_at = (
-                        SELECT MIN(created_at) 
-                        FROM chat_messages_rag 
-                        WHERE session_id = m1.session_id 
-                        AND message_type = 'assistant' 
-                        AND created_at > m1.created_at
-                    )
-                WHERE m1.session_id = %s 
-                    AND m1.message_type = 'user'
-                    AND m1.created_at >= NOW() - INTERVAL '%s minutes'
+                LEFT JOIN chat_messages_rag m2
+                  ON m1.session_id = m2.session_id
+                 AND m2.message_type = 'assistant'
+                 AND m2.created_at > m1.created_at
+                 AND m2.created_at = (
+                     SELECT MIN(created_at)
+                     FROM chat_messages_rag
+                     WHERE session_id = m1.session_id
+                       AND message_type = 'assistant'
+                       AND created_at > m1.created_at
+                 )
+                WHERE m1.session_id = %s
+                  AND m1.message_type = 'user'
+                  AND m1.created_at >= NOW() - (%s * INTERVAL '1 minute')
                 ORDER BY m1.created_at DESC
                 LIMIT 10
             """, (session_id, WINDOW_MINUTES))
 
-            results = cur.fetchall()
+            rows = cur.fetchall()
 
-            # Check similarity with each previous query
-            for result in results:
-                previous_query = result[0]
-                similarity = _calculate_similarity(
-                    user_message, previous_query)
+            for user_q, bot_resp, intent_data, ts in rows:
+                score = calculate_similarity(user_message, user_q)
 
-                if similarity >= SIMILARITY_THRESHOLD:
+                if score >= SIMILARITY_THRESHOLD:
                     return {
-                        "duplicate_found": True,
-                        "similarity_score": similarity,
-                        "original_query": result[0],
-                        "cached_response": result[1],
-                        "cached_metadata": result[2],
-                        "original_timestamp": result[3]
+                        "type": "duplicate_query",
+                        "similarity_score": round(score, 3),
+                        "original_query": user_q,
+                        "cached_response": bot_resp,
+                        "cached_metadata": intent_data,
+                        "original_timestamp": ts
                     }
 
             return None
 
     except Exception as e:
-        print(f"Error checking similar queries: {e}")
+        print("duplicate_check error:", e)
         return None
     finally:
         conn.close()

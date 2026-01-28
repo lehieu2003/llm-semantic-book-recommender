@@ -2,7 +2,7 @@ import os
 import time
 import psycopg
 from dotenv import load_dotenv
-from mistralai import Mistral  # ✅ New unified client
+from mistralai import Mistral  # New unified client
 # from mistralai.models.embeddings import EmbeddingInput  # Optional, not used here
 from langchain_text_splitters import CharacterTextSplitter
 from langchain.schema import Document
@@ -39,7 +39,7 @@ def get_db_connection():
         )
         return conn
     except psycopg.OperationalError as e:
-        print(f"❌ Database connection error: {e}")
+        print(f"Database connection error: {e}")
         raise
 
 def create_book_embeddings_table_if_not_exists():
@@ -70,9 +70,9 @@ def create_book_embeddings_table_if_not_exists():
             for command in commands:
                 cur.execute(command)
         conn.commit()
-        print("✅ Table 'book_embeddings' checked/created successfully for Mistral embeddings.")
+        print("Table 'book_embeddings' checked/created successfully for Mistral embeddings.")
     except (Exception, psycopg.DatabaseError) as error:
-        print(f"❌ Error creating 'book_embeddings' table: {error}")
+        print(f"Error creating 'book_embeddings' table: {error}")
         if conn:
             conn.rollback()
     finally:
@@ -92,7 +92,7 @@ def fetch_books_for_embedding(conn):
             cur.execute(query)
             return [{"isbn13": row[0], "text_to_embed": row[1]} for row in cur.fetchall()]
     except Exception as error:
-        print(f"❌ Error fetching books: {error}")
+        print(f"Error fetching books: {error}")
         return []
 
 def insert_book_embedding_to_db(conn, book_isbn13, chunk_sequence, page_content, embedding_vector, model_name):
@@ -101,7 +101,7 @@ def insert_book_embedding_to_db(conn, book_isbn13, chunk_sequence, page_content,
         VALUES (%s, %s, %s, %s, %s)
         RETURNING embedding_id;
     """
-    print(f"📥 Inserting embedding for ISBN {book_isbn13}, chunk {chunk_sequence}...")
+    print(f"Inserting embedding for ISBN {book_isbn13}, chunk {chunk_sequence}...")
     try:
         with conn.cursor() as cur:
             if not isinstance(embedding_vector, list):
@@ -110,25 +110,25 @@ def insert_book_embedding_to_db(conn, book_isbn13, chunk_sequence, page_content,
             conn.commit()
             return cur.fetchone()[0]
     except Exception as error:
-        print(f"❌ Error inserting embedding for ISBN {book_isbn13}, chunk {chunk_sequence}: {error}")
+        print(f"Error inserting embedding for ISBN {book_isbn13}, chunk {chunk_sequence}: {error}")
         conn.rollback()
         return None
 
 # --- Main Processing ---
 def main():
-    print("🚀 Starting script to create book embeddings using Mistral AI...")
+    print("Starting script to create book embeddings using Mistral AI...")
 
     if not MISTRAL_API_KEY:
-        print("❌ MISTRAL_API_KEY not set. Please set it and try again.")
+        print("MISTRAL_API_KEY not set. Please set it and try again.")
         return
 
     create_book_embeddings_table_if_not_exists()
 
     try:
-        client = Mistral(api_key=MISTRAL_API_KEY)  # ✅ New client usage
-        print("👍 Mistral client initialized.")
+        client = Mistral(api_key=MISTRAL_API_KEY)  # New client usage
+        print("Mistral client initialized.")
     except Exception as e:
-        print(f"❌ Error initializing Mistral client: {e}")
+        print(f"Error initializing Mistral client: {e}")
         return
 
     text_splitter = CharacterTextSplitter(
@@ -138,20 +138,20 @@ def main():
         length_function=len,
         is_separator_regex=False
     )
-    print(f"📜 Text splitter configured with chunk_size={CHUNK_SIZE}, overlap={CHUNK_OVERLAP}.")
+    print(f"Text splitter configured with chunk_size={CHUNK_SIZE}, overlap={CHUNK_OVERLAP}.")
 
     db_conn = None
     try:
         db_conn = get_db_connection()
         if not db_conn:
-            print("❌ Could not connect to database.")
+            print("Could not connect to database.")
             return
 
         books = fetch_books_for_embedding(db_conn)
         if not books:
-            print("🤷 No books with valid text found.")
+            print("No books with valid text found.")
             return
-        print(f"📚 Found {len(books)} books with valid content.")
+        print(f"Found {len(books)} books with valid content.")
 
         total_inserted = 0
         books_processed = 0
@@ -167,7 +167,7 @@ def main():
             chunk_texts = [c.page_content for c in chunks if c.page_content.strip()]
 
             if not chunk_texts:
-                print(f"⚠️ No valid chunks after splitting ISBN {isbn13}.")
+                print(f"No valid chunks after splitting ISBN {isbn13}.")
                 continue
 
             book_chunk_count = 0
@@ -184,7 +184,7 @@ def main():
                     time.sleep(API_CALL_DELAY)
 
                     if len(response.data) != len(batch):
-                        print(f"❌ Mismatch in embedding count for ISBN {isbn13}. Expected {len(batch)}, got {len(response.data)}.")
+                        print(f"Mismatch in embedding count for ISBN {isbn13}. Expected {len(batch)}, got {len(response.data)}.")
                         continue
 
                     for j, embedding_obj in enumerate(response.data):
@@ -205,27 +205,27 @@ def main():
                             book_chunk_count += 1
 
                 except Exception as e:
-                    print(f"❌ Error processing batch for ISBN {isbn13}: {e}")
+                    print(f"Error processing batch for ISBN {isbn13}: {e}")
                     continue
 
             if book_chunk_count > 0:
                 books_processed += 1
                 if books_processed % 5 == 0 or i == len(books) - 1:
-                    print(f"🔄 Processed {books_processed}/{len(books)} books. ISBN {isbn13} had {book_chunk_count} chunks. Total inserted: {total_inserted}")
+                    print(f"Processed {books_processed}/{len(books)} books. ISBN {isbn13} had {book_chunk_count} chunks. Total inserted: {total_inserted}")
 
         db_conn.commit()
-        print("\n✅ Embedding process completed.")
+        print("\nEmbedding process completed.")
         print(f"Total books processed: {books_processed}")
         print(f"Total embeddings inserted: {total_inserted}")
 
     except Exception as e:
-        print(f"❌ Unexpected error: {e}")
+        print(f"Unexpected error: {e}")
         if db_conn:
             db_conn.rollback()
     finally:
         if db_conn:
             db_conn.close()
-            print("🚪 Database connection closed.")
+            print("Database connection closed.")
 
 if __name__ == "__main__":
     main()

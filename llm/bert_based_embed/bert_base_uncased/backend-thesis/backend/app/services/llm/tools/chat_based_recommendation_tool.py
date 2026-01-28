@@ -1,7 +1,6 @@
 """
 Chat-based recommendation tool for LangGraph agent
 """
-
 import asyncio
 from langchain.tools import tool
 from app.services.chat_based_recommendation_service import get_chat_based_recommendation_service
@@ -23,7 +22,7 @@ def chat_based_recommendations(user_id: str, conversation_id: str = None, days_b
         List of recommended books based on chat analysis with metadata about the recommendation reasoning
     """
     try:
-        print(f"\n💬 Getting chat-based recommendations for user {user_id}")
+        print(f"\n Getting chat-based recommendations for user {user_id}")
         print(f"   - Conversation ID: {conversation_id if conversation_id else 'All conversations'}")
         print(f"   - Days back: {days_back}")
         print(f"   - Limit: {limit}")
@@ -42,8 +41,8 @@ def chat_based_recommendations(user_id: str, conversation_id: str = None, days_b
             books = result.get("recommendations", [])
             metadata = result.get("metadata", {})
             
-            print(f"   ✅ Found {len(books)} chat-based recommendations")
-            print(f"   📊 Analyzed {metadata.get('analyzed_shares', 0)} book shares")
+            print(f"  Found {len(books)} chat-based recommendations")
+            print(f"  Analyzed {metadata.get('analyzed_shares', 0)} book shares")
             
             return {
                 "books": books,
@@ -55,9 +54,9 @@ def chat_based_recommendations(user_id: str, conversation_id: str = None, days_b
             }
         else:
             error_msg = result.get("error", "Failed to generate chat-based recommendations")
-            print(f"   ❌ Chat-based recommendation failed: {error_msg}")
+            print(f"  Chat-based recommendation failed: {error_msg}")
             return {"error": error_msg}
             
     except Exception as e:
-        print(f"❌ Error in chat_based_recommendations: {e}")
+        print(f" Error in chat_based_recommendations: {e}")
         return {"error": f"Chat-based recommendation tool failed: {str(e)}"}

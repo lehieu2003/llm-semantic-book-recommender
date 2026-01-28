@@ -171,8 +171,20 @@ def update_connection_status(db: Session, connection_id: UUID, status: str, curr
     if not connection:
         raise ValueError("Connection not found")
     
+    # Convert both to UUID for proper comparison
+    conn_user_id = UUID(str(connection.user_id)) if not isinstance(connection.user_id, UUID) else connection.user_id
+    conn_target_id = UUID(str(connection.connected_user_id)) if not isinstance(connection.connected_user_id, UUID) else connection.connected_user_id
+    current_user_uuid = UUID(str(current_user_id)) if not isinstance(current_user_id, UUID) else current_user_id
+    
+    # Debug logging
+    print(f"[DEBUG] update_connection_status: connection_id={connection_id}")
+    print(f"[DEBUG] Connection: user_id={conn_user_id}, connected_user_id={conn_target_id}, status={connection.status}")
+    print(f"[DEBUG] Current user: {current_user_uuid}")
+    print(f"[DEBUG] Type comparison: conn_target_id type={type(conn_target_id)}, current_user type={type(current_user_uuid)}")
+    print(f"[DEBUG] Is current user the target? {conn_target_id == current_user_uuid}")
+    
     # Only the target user (connected_user_id) can accept or reject the request
-    if connection.connected_user_id != current_user_id:
+    if conn_target_id != current_user_uuid:
         raise ValueError("Only the target user can accept or reject the connection request")
     
     # Validate status values - remove blocked
@@ -189,6 +201,7 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
     """
     Get connections for a user with different logic based on status:
     - status='pending': Show pending friend requests where current user is the target (received requests)
+    - status='sent': Show pending friend requests where current user is the sender (sent requests)
     - status='accepted': Show accepted connections (friends)
     - status=None: Show all connections
     """
@@ -196,6 +209,12 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
         # For pending status, only show requests where current user is the target (received requests)
         query = db.query(UserConnection).filter(
             UserConnection.connected_user_id == user_id,
+            UserConnection.status == "pending"
+        )
+    elif status == "sent":
+        # For sent status, only show requests where current user is the sender (sent requests)
+        query = db.query(UserConnection).filter(
+            UserConnection.user_id == user_id,
             UserConnection.status == "pending"
         )
     elif status == "accepted":
@@ -226,25 +245,40 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
     # Enrich connections with user details
     result = []
     for conn in connections:
-        # Get the user who initiated the connection
-        initiator = conn.user
-        # Get the user who was connected to
-        target = conn.connected_user
+        # Convert UUIDs for consistent comparison
+        conn_user_id = UUID(str(conn.user_id)) if not isinstance(conn.user_id, UUID) else conn.user_id
+        conn_target_id = UUID(str(conn.connected_user_id)) if not isinstance(conn.connected_user_id, UUID) else conn.connected_user_id
+        current_user_uuid = UUID(str(user_id)) if not isinstance(user_id, UUID) else user_id
         
-        # For pending requests, show the sender info as the main "other_user"
-        # For accepted connections, show the other user (not current user) as "other_user"
-        if status == "pending":
-            # Current user is always the target for pending requests
-            other_user = initiator
-            other_user_relation = "request_sender"
+        # Determine if current user is the target (receiver) or sender of the request
+        is_current_user_target = conn_target_id == current_user_uuid
+        is_current_user_sender = conn_user_id == current_user_uuid
+        
+        # Only the target user can accept/reject a pending request
+        can_accept_reject = is_current_user_target and conn.status == "pending"
+        
+        # Determine "other_user" - the person who is NOT current user
+        if is_current_user_sender:
+            # Current user is the sender, so other user is the target
+            other_user = conn.connected_user
+            other_user_id = conn_target_id
         else:
-            # For accepted or other statuses, determine who is the "other user"
-            if conn.user_id == user_id:
-                other_user = target
-                other_user_relation = "connected_user"
-            else:
-                other_user = initiator
-                other_user_relation = "user"
+            # Current user is the target, so other user is the sender
+            other_user = conn.user
+            other_user_id = conn_user_id
+        
+        # Set relation based on status
+        if status == "pending":
+            other_user_relation = "request_sender"  # For pending, other is always sender
+        elif status == "sent":
+            other_user_relation = "request_target"  # For sent, other is always target
+        else:
+            other_user_relation = "friend"  # For accepted, just call them friend
+        
+        # Debug logging
+        print(f"[DEBUG] Connection {conn.id}: user_id={conn_user_id}, connected_user_id={conn_target_id}, status={conn.status}")
+        print(f"[DEBUG] Current user: {current_user_uuid}, is_target={is_current_user_target}, is_sender={is_current_user_sender}")
+        print(f"[DEBUG] Other user: {other_user_id}, relation={other_user_relation}")
         
         conn_dict = {
             "id": str(conn.id),
@@ -253,6 +287,10 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
             "status": conn.status,
             "created_at": conn.created_at.isoformat() if conn.created_at else None,
             "updated_at": conn.updated_at.isoformat() if conn.updated_at else None,
+            # Add permission and role fields
+            "is_current_user_target": is_current_user_target,
+            "is_current_user_sender": is_current_user_sender,
+            "can_accept_reject": can_accept_reject,
             # Add the "other user" info
             "other_user": {
                 "id": str(other_user.user_id),
@@ -264,19 +302,19 @@ def get_user_connections(db: Session, user_id: UUID, status: Optional[str] = Non
             "other_user_relation": other_user_relation,
             # Keep original fields for backward compatibility
             "user": {
-                "id": str(initiator.user_id),
-                "username": initiator.username,
-                "email": initiator.email,
-                "full_name": initiator.full_name,
-                "avatar_url": initiator.avatar_url
-            } if initiator else None,
+                "id": str(conn.user.user_id),
+                "username": conn.user.username,
+                "email": conn.user.email,
+                "full_name": conn.user.full_name,
+                "avatar_url": conn.user.avatar_url
+            } if conn.user else None,
             "connected_user": {
-                "id": str(target.user_id),
-                "username": target.username,
-                "email": target.email,
-                "full_name": target.full_name,
-                "avatar_url": target.avatar_url
-            } if target else None
+                "id": str(conn.connected_user.user_id),
+                "username": conn.connected_user.username,
+                "email": conn.connected_user.email,
+                "full_name": conn.connected_user.full_name,
+                "avatar_url": conn.connected_user.avatar_url
+            } if conn.connected_user else None
         }
         result.append(conn_dict)
     
@@ -372,21 +410,27 @@ def get_user_conversations(db: Session, user_id: UUID) -> List[Dict[str, Any]]:
     """Get all conversations for a user with latest message"""
     from datetime import datetime, timezone
     
-    # Get all conversations where user is a member
-    member_convs = db.query(
-        ConversationMember.conversation_id
-    ).filter(
-        ConversationMember.user_id == user_id
-    ).subquery()
-    
-    # Get conversations with members
+    # Get all conversations where user is a member - using join instead of subquery
     conversations = db.query(
         ChatConversation
+    ).join(
+        ConversationMember,
+        ChatConversation.id == ConversationMember.conversation_id
     ).filter(
-        ChatConversation.id.in_(member_convs)
+        ConversationMember.user_id == user_id
     ).options(
         joinedload(ChatConversation.members).joinedload(ConversationMember.user)
-    ).all()
+    ).distinct().all()
+    
+    # Force load all relationships while session is still active
+    for conv in conversations:
+        # Access all members and their users to ensure they're loaded
+        for member in conv.members:
+            if member.user:
+                # Force access user attributes to ensure full load
+                _ = member.user.avatar_url
+                _ = member.user.full_name
+                _ = member.user.username
     
     result = []
     for conv in conversations:
@@ -426,8 +470,6 @@ def get_user_conversations(db: Session, user_id: UUID) -> List[Dict[str, Any]]:
                 "is_group": conv.is_group,
                 "created_by": str(conv.created_by) if conv.created_by else None,
                 "description": conv.description,
-                # avatar_url will be adjusted below: for direct chats use the other user's avatar,
-                # for group chats return a list of member avatars (or keep conversation avatar if set).
                 "avatar_url": conv.avatar_url,
                 "created_at": conv.created_at.isoformat() if conv.created_at else None,
                 "updated_at": conv.updated_at.isoformat() if conv.updated_at else None,
@@ -445,26 +487,32 @@ def get_user_conversations(db: Session, user_id: UUID) -> List[Dict[str, Any]]:
             "unread_count": unread_count
         }
         # Add avatar information for frontend consumption:
-        try:
-            if conv.is_group:
-                # For groups, return list of member avatar URLs (exclude nulls)
-                member_avatars = [m.user.avatar_url for m in conv.members if getattr(m, 'user', None) and m.user.avatar_url]
-                # If conversation has its own avatar_url use it; also provide member avatars for preview
-                conv_dict["conversation"]["member_avatars"] = member_avatars
-            else:
-                # Direct (1:1) chat - show the other participant's avatar and name if conversation name is empty
-                other_member = next((m for m in conv.members if m.user_id != user_id), None)
-                if other_member and getattr(other_member, 'user', None):
-                    other_user = other_member.user
-                    # If no explicit conversation avatar set, use other user's avatar
-                    if not conv_dict["conversation"].get("avatar_url"):
-                        conv_dict["conversation"]["avatar_url"] = other_user.avatar_url
-                    # If conversation name is empty, expose other user's display name for UI
-                    if not conv_dict["conversation"].get("name"):
-                        conv_dict["conversation"]["name"] = other_user.full_name or other_user.username
-        except Exception:
-            # Avoid failing the whole response if a member/user is missing
-            pass
+        # Handle group and direct conversations differently
+        if conv.is_group:
+            # For groups, return list of member avatar URLs (exclude nulls)
+            member_avatars = []
+            for m in conv.members:
+                if m.user and m.user.avatar_url:
+                    member_avatars.append(m.user.avatar_url)
+            # If conversation has its own avatar_url use it; also provide member avatars for preview
+            conv_dict["conversation"]["member_avatars"] = member_avatars
+        else:
+            # Direct (1:1) chat - ALWAYS show the other participant's avatar and name
+            # Find the other member (not current user)
+            # Convert to string for comparison to avoid UUID vs string type mismatch
+            other_member = None
+            user_id_str = str(user_id)
+            for m in conv.members:
+                if str(m.user_id) != user_id_str:
+                    other_member = m
+                    break
+            
+            # If found other member and their user data exists
+            if other_member and other_member.user:
+                other_user = other_member.user
+                # For direct chats, ALWAYS use other user's avatar and name
+                conv_dict["conversation"]["avatar_url"] = other_user.avatar_url
+                conv_dict["conversation"]["name"] = other_user.full_name or other_user.username
 
         result.append(conv_dict)
     

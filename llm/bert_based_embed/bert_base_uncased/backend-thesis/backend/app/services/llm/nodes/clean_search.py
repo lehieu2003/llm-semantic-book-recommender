@@ -25,7 +25,7 @@ def clean_search(state: RAGState):
     last_message = messages[-1]
     if last_message.name != "google_search":
         return {} # if the last message is not google_search, return empty
-    print(f"🔍 DEBUG - Clean search called")
+    print(f"DEBUG - Clean search called")
 
     content = last_message.content
     result = chain.invoke({

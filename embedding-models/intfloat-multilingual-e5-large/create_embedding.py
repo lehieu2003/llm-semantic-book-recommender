@@ -29,7 +29,7 @@ cur = conn.cursor()
 # Query all rows
 cur.execute("SELECT * FROM public.books;")
 rows = cur.fetchall()
-print(f"📚 Tổng số sách: {len(rows)}")
+print(f"Tổng số sách: {len(rows)}")
 
 texts = []
 isbns = []
@@ -58,7 +58,7 @@ for row in rows:
     isbns.append(isbn13)
 
 # Encode theo batch
-print("🚀 Đang encode embeddings...")
+print("Đang encode embeddings...")
 embeddings = model.encode(
     texts,
     batch_size=64,          # có thể chỉnh 32–128 tùy VRAM
@@ -70,7 +70,7 @@ embeddings = model.encode(
 data = list(zip(isbns, embeddings))
 
 # Insert batch vào DB
-print("💾 Đang insert vào DB...")
+print("Đang insert vào DB...")
 execute_values(
     cur,
     """
@@ -86,4 +86,4 @@ conn.commit()
 cur.close()
 conn.close()
 
-print(f"🎉 Hoàn tất! Tổng số sách đã xử lý: {len(rows)}")
+print(f"Hoàn tất! Tổng số sách đã xử lý: {len(rows)}")

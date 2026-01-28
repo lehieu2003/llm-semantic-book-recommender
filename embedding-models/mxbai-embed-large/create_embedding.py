@@ -29,7 +29,7 @@ cur = conn.cursor()
 # Query all rows
 cur.execute("SELECT * FROM public.books;")
 rows = cur.fetchall()
-print(f"📚 Tổng số sách: {len(rows)}")
+print(f"Tổng số sách: {len(rows)}")
 
 texts = []
 isbns = []
@@ -58,7 +58,7 @@ for row in rows:
     isbns.append(isbn13)
 
 # Encode theo batch
-print("🚀 Đang encode embeddings...")
+print("Đang encode embeddings...")
 embeddings = model.encode(
     texts,
     batch_size=64,          # có thể chỉnh 32–128 tùy VRAM

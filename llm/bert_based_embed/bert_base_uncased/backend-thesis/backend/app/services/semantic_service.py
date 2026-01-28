@@ -1,7 +1,6 @@
 import os
 import sys
-from typing import Dict, Any, List, Optional
-
+from typing import Dict, Any, List
 from app.core.config import settings
 
 # Import BERT embeddings utilities
@@ -24,9 +23,9 @@ def get_embedding_model():
         try:
             from sentence_transformers import SentenceTransformer
             embedding_model = SentenceTransformer(settings.BERT_MODEL_NAME,device="cpu")
-            print(f"✅ BERT model loaded successfully: {settings.BERT_MODEL_NAME}")
+            print(f"BERT model loaded successfully: {settings.BERT_MODEL_NAME}")
         except Exception as e:
-            print(f"❌ Error loading BERT model: {e}")
+            print(f"Error loading BERT model: {e}")
             return None
     
     return embedding_model
@@ -43,7 +42,7 @@ def get_embedding(text: str):
         embedding = model.encode([text], convert_to_tensor=False, show_progress_bar=False)
         return embedding[0].tolist()
     except Exception as e:
-        print(f"❌ Error generating embedding: {e}")
+        print(f"Error generating embedding: {e}")
         return None
 
 async def search_books_by_query(query: str, top_k: int = 5, search_type: str = "semantic") -> List[Dict[str, Any]]:
@@ -147,7 +146,7 @@ async def search_books_by_query(query: str, top_k: int = 5, search_type: str = "
             conn.close()
             
     except Exception as e:
-        print(f"❌ Error in search: {e}")
+        print(f"Error in search: {e}")
         return []
 
 class SemanticSearch:
