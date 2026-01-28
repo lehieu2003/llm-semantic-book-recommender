@@ -119,7 +119,7 @@ class ChatBasedRecommendationService:
             }
             
         except Exception as e:
-            logger.error(f"❌ Error in get_chat_based_recommendations: {e}")
+            logger.error(f"Error in get_chat_based_recommendations: {e}")
             return {
                 "success": False,
                 "error": f"Failed to generate recommendations: {str(e)}"
