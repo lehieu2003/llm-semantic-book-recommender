@@ -5,31 +5,10 @@ import uuid
 import json
 import traceback
 from datetime import datetime
+from db_connection import get_db_connection
 
 # Load environment variables
 load_dotenv()
-
-# Database configuration
-DB_HOST = os.getenv("DB_HOST", "db.gprayrwxepherjifncqm.supabase.co")
-DB_NAME = os.getenv("DB_NAME", "postgres")
-DB_USER = os.getenv("DB_USER", "postgres")
-DB_PASS = os.getenv("DB_PASS")
-DB_PORT = os.getenv("DB_PORT", "5432")
-
-def get_db_connection():
-    """Create and return a database connection."""
-    try:
-        conn = psycopg.connect(
-            host=DB_HOST,
-            dbname=DB_NAME,
-            user=DB_USER,
-            password=DB_PASS,
-            port=DB_PORT
-        )
-        return conn
-    except psycopg.OperationalError as e:
-        print(f"❌ Database connection error: {e}")
-        raise
 
 def create_chat_history_tables():
     """Create chat sessions and chat messages tables if they don't exist."""

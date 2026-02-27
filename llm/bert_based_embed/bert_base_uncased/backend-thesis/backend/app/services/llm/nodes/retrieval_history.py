@@ -1,11 +1,11 @@
 import asyncio
 from datetime import datetime
 from app.services.llm.nodes.state import RAGState
-from app.services.llm.utils.db import get_db_conn
+from app.core.database import get_db_connection
 
 
 def retrieval_history(state: RAGState):
-    conn = get_db_conn()
+    conn = get_db_connection()
     if not conn:
         raise Exception("Database connection failed")
     

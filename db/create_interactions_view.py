@@ -2,31 +2,10 @@
 import os
 import psycopg
 from dotenv import load_dotenv
+from db_connection import get_db_connection
 
 # Tải biến môi trường
 load_dotenv()
-
-# Thông tin kết nối Database
-DB_HOST = os.getenv("DB_HOST", "localhost")
-DB_NAME = os.getenv("DB_NAME", "postgres")
-DB_USER = os.getenv("DB_USER", "postgres")
-DB_PASS = os.getenv("DB_PASS", "")
-DB_PORT = os.getenv("DB_PORT", "5432")
-
-def get_db_connection():
-    """Tạo và trả về một kết nối đến database."""
-    try:
-        conn = psycopg.connect(
-            host=DB_HOST,
-            dbname=DB_NAME,
-            user=DB_USER,
-            password=DB_PASS,
-            port=DB_PORT
-        )
-        return conn
-    except Exception as e:
-        print(f"❌ Error connecting to DB: {e}")
-        return None
 
 def create_user_item_interactions_view():
     """Tạo view để tổng hợp tương tác người dùng với sách."""

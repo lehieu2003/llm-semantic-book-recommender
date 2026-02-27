@@ -3,31 +3,10 @@ import os
 from dotenv import load_dotenv
 import pandas as pd
 import setup_recommendation_system
+from db_connection import get_db_connection
 
 # Tải biến môi trường
 load_dotenv()
-
-# Thông tin kết nối Database
-DB_HOST = os.getenv("DB_HOST", "db.gprayrwxepherjifncqm.supabase.co")
-DB_NAME = os.getenv("DB_NAME", "postgres")
-DB_USER = os.getenv("DB_USER", "postgres")
-DB_PASS = os.getenv("DB_PASS", "MẬT_KHẨU_SUPABASE_CỦA_BẠN")
-DB_PORT = os.getenv("DB_PORT", "5432")
-
-def get_db_connection():
-    """Tạo và trả về một kết nối đến database."""
-    try:
-        conn = psycopg.connect(
-            host=DB_HOST,
-            dbname=DB_NAME,
-            user=DB_USER,
-            password=DB_PASS,
-            port=DB_PORT
-        )
-        return conn
-    except psycopg.OperationalError as e:
-        print(f"Lỗi kết nối database: {e}")
-        raise
 
 def create_books_table_final_schema():
     """Tạo bảng books với schema đầy đủ nhất nếu nó chưa tồn tại."""

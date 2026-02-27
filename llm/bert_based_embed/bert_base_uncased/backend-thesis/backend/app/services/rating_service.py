@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional
 
 from app.core.config import settings
+from app.core.database import get_db_connection
 
 
 class RatingService:
@@ -10,19 +11,6 @@ class RatingService:
     Service for rating-related operations.
     """
     
-    def get_db_conn(self):
-        """Get database connection."""
-        try:
-            return psycopg.connect(
-                host=settings.DB_HOST,
-                dbname=settings.DB_NAME,
-                user=settings.DB_USER,
-                password=settings.DB_PASS,
-                port=settings.DB_PORT
-            )
-        except Exception as e:
-            print(f"❌ Error connecting to DB: {e}")
-            return None
     
     async def rate_book(self, user_id: str, isbn13: str, rating: float, rating_source: str = "user"):
         """
@@ -34,7 +22,7 @@ class RatingService:
             rating: Rating value (1.0 to 5.0)
             rating_source: Source of the rating (default: "user")
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -132,7 +120,7 @@ class RatingService:
             isbn13: ISBN13 of the book
             rating_source: Source of the rating (default: "user")
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -188,7 +176,7 @@ class RatingService:
         Returns:
             Dictionary with book ratings and user details
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -275,7 +263,7 @@ class RatingService:
             limit: Maximum number of ratings to return
             offset: Number of ratings to skip
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -341,7 +329,7 @@ class RatingService:
             isbn13: ISBN13 of the book
             rating_source: Source of the rating (default: "user")
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         

@@ -5,25 +5,13 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional
 
 from app.core.config import settings
+from app.core.database import get_db_connection
 
 class FavoriteService:
     """
     Service for favorites-related operations.
     """
     
-    def get_db_conn(self):
-        """Get database connection."""
-        try:
-            return psycopg.connect(
-                host=settings.DB_HOST,
-                dbname=settings.DB_NAME,
-                user=settings.DB_USER,
-                password=settings.DB_PASS,
-                port=settings.DB_PORT
-            )
-        except Exception as e:
-            print(f"❌ Error connecting to DB: {e}")
-            return None
     
     async def create_favorites_table(self):
         """
@@ -42,7 +30,7 @@ class FavoriteService:
             user_id: ID of the user
             isbn13: ISBN13 of the book to add
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -127,7 +115,7 @@ class FavoriteService:
     
     async def remove_book_from_favorites(self, user_id: str, isbn13: str):
         """Remove a book from user's favorites."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -161,7 +149,7 @@ class FavoriteService:
     
     async def update_favorite_item(self, user_id: str, isbn13: str):
         """Update a favorite item."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -218,7 +206,7 @@ class FavoriteService:
     
     async def get_user_favorites(self, user_id: str):
         """Get user's favorites."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -278,7 +266,7 @@ class FavoriteService:
 
     async def get_favorites_stats(self, user_id: str):
         """Get favorites statistics."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -332,7 +320,7 @@ class FavoriteService:
     
     async def is_book_favorited(self, user_id: str, isbn13: str):
         """Check if a book is in user's favorites."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         

@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 import secrets
 from .mail import send_email
 from app.core.config import settings
+from app.core.database import get_db_connection
 import logging
 
 logger = logging.getLogger(__name__)
@@ -90,19 +91,6 @@ class UserService:
     Service for user-related operations.
     """
     
-    def get_db_conn(self):
-        """Get database connection."""
-        try:
-            return psycopg.connect(
-                host=settings.DB_HOST,
-                dbname=settings.DB_NAME,
-                user=settings.DB_USER,
-                password=settings.DB_PASS,
-                port=settings.DB_PORT
-            )
-        except Exception as e:
-            print(f"❌ Error connecting to DB: {e}")
-            return None
     
     async def create_user_tables(self):
         """
@@ -116,7 +104,7 @@ class UserService:
     async def register_user(self, username: str, email: str, password: str, full_name: Optional[str] = None):
         """Register a new user."""
         # Check if user already exists
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -202,7 +190,7 @@ class UserService:
             Dict with success status and message
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -263,7 +251,7 @@ class UserService:
     
     async def login_user(self, username: str, password: str):
         """Login a user."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -332,7 +320,7 @@ class UserService:
             
     async def get_user_by_id(self, user_id: str):
         """Get user by ID."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -377,7 +365,7 @@ class UserService:
     
     async def update_user_profile(self, user_id: str, data: Dict[str, Any]):
         """Update user profile."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -450,7 +438,7 @@ class UserService:
     
     async def change_password(self, user_id: str, current_password: str, new_password: str):
         """Change user password."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -509,7 +497,7 @@ class UserService:
         Returns:
             Dictionary with success status and message
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -706,7 +694,7 @@ class UserService:
         Returns:
             Dictionary with success status, user info, and JWT token
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -928,7 +916,7 @@ class UserService:
             Dict with success status and message
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1021,7 +1009,7 @@ class UserService:
             Dict with success status, user data, and JWT token
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1156,7 +1144,7 @@ class UserService:
             Dict with success status and message
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1238,7 +1226,7 @@ class UserService:
             Dict with success status and message
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1317,7 +1305,7 @@ class UserService:
             Dict with success status and message
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1387,7 +1375,7 @@ class UserService:
             Dictionary with success status, users list, and count
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1451,7 +1439,7 @@ class UserService:
             return {"success": False, "error": "Invalid role specified"}
         
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1499,7 +1487,7 @@ class UserService:
             return {"success": False, "error": "Invalid role specified"}
         
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1544,7 +1532,7 @@ class UserService:
             Dictionary with success status and user details if successful
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1623,7 +1611,7 @@ class UserService:
             return {"success": False, "error": "No fields provided for update"}
         
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1686,7 +1674,7 @@ class UserService:
             Dictionary with success status and message
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1730,7 +1718,7 @@ class UserService:
             Dictionary with success status, message, and new status
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1780,7 +1768,7 @@ class UserService:
             Dictionary with success status, message, and new password if generated
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -1834,7 +1822,7 @@ class UserService:
             Dictionary with various system statistics
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             

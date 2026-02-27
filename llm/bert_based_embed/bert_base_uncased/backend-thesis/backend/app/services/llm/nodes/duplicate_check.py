@@ -1,5 +1,5 @@
 from app.services.llm.nodes.state import RAGState
-from app.services.llm.utils.db import get_db_conn
+from app.core.database import get_db_connection
 import re
 from difflib import SequenceMatcher
 
@@ -18,7 +18,7 @@ def calculate_similarity(q1: str, q2: str) -> float:
 
 
 def duplicate_check(state: RAGState):
-    conn = get_db_conn()
+    conn = get_db_connection()
     if not conn:
         return None  # tiếp tục flow
 

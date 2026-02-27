@@ -5,25 +5,13 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional
 
 from app.core.config import settings
+from app.core.database import get_db_connection
 
 class BookshelfService:
     """
     Service for bookshelf-related operations.
     """
     
-    def get_db_conn(self):
-        """Get database connection."""
-        try:
-            return psycopg.connect(
-                host=settings.DB_HOST,
-                dbname=settings.DB_NAME,
-                user=settings.DB_USER,
-                password=settings.DB_PASS,
-                port=settings.DB_PORT
-            )
-        except Exception as e:
-            print(f"❌ Error connecting to DB: {e}")
-            return None
     
     async def create_bookshelf_table(self):
         """
@@ -38,7 +26,7 @@ class BookshelfService:
     
     async def add_book_to_bookshelf(self, user_id: str, isbn13: str, status: str = 'want_to_read'):
         """Add a book to user's bookshelf."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -125,7 +113,7 @@ class BookshelfService:
     
     async def remove_book_from_bookshelf(self, user_id: str, isbn13: str):
         """Remove a book from user's bookshelf."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -159,7 +147,7 @@ class BookshelfService:
     
     async def update_bookshelf_item(self, user_id: str, isbn13: str, status: Optional[str] = None):
         """Update a bookshelf item."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -228,7 +216,7 @@ class BookshelfService:
     
     async def get_user_bookshelf(self, user_id: str, status: Optional[str] = None):
         """Get user's bookshelf."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -296,7 +284,7 @@ class BookshelfService:
     
     async def get_bookshelf_stats(self, user_id: str):
         """Get bookshelf statistics."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         

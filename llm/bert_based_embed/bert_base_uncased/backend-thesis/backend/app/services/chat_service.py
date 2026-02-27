@@ -4,6 +4,7 @@ import psycopg
 from typing import  Dict, Any
 import logging
 from app.core.config import settings
+from app.core.database import get_db_connection
 from app.services.llm.main import agent
 
 logger = logging.getLogger(__name__)
@@ -11,23 +12,6 @@ logger = logging.getLogger(__name__)
 litellm._turn_on_debug()
 
 class ChatService:
-    def get_db_conn(self):
-        """Get database connection."""
-        try:
-            logger.info("Attempting database connection...")
-            conn = psycopg.connect(
-                host=settings.DB_HOST,
-                dbname=settings.DB_NAME,
-                user=settings.DB_USER,
-                password=settings.DB_PASS,
-                port=settings.DB_PORT
-            )
-            logger.info("Database connection established successfully")
-            return conn
-        except Exception as e:
-            logger.error(f"Error connecting to DB: {e}")
-            print(f"Error connecting to DB: {e}")
-            return None
 
     async def create_chat_history_tables(self):
         return {"success": True}
@@ -36,7 +20,7 @@ class ChatService:
         """Create a new chat session."""
         logger.info(
             f"Creating new chat session for user_id: {user_id}, title: '{title}'")
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             logger.error(
                 "Failed to get database connection for creating chat session")
@@ -77,7 +61,7 @@ class ChatService:
     async def get_all_chat_sessions(self, user_id: str):
         """Get all chat sessions for a user."""
         logger.info(f"Fetching all chat sessions for user_id: {user_id}")
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             logger.error(
                 "Failed to get database connection for fetching chat sessions")
@@ -122,7 +106,7 @@ class ChatService:
 
     async def get_chat_history(self, session_id: str, user_id: str):
         """Get chat history for a session."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
 
@@ -187,7 +171,7 @@ class ChatService:
 
     async def update_session_title(self, session_id: str, title: str, user_id: str):
         """Update chat session title."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
 
@@ -226,7 +210,7 @@ class ChatService:
 
     async def delete_chat_session(self, session_id: str, user_id: str):
         """Delete a chat session."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
 
@@ -260,7 +244,7 @@ class ChatService:
 
     async def clear_chat_history(self, session_id: str, user_id: str):
         """Clear chat history for a session."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
 
