@@ -13,19 +13,6 @@ class ContentBasedFilteringService:
     """
     Service for content-based book recommendations using book features.
     """
-    def get_db_conn(self):
-        """Get database connection."""
-        try:
-            return psycopg.connect(
-                host=settings.DB_HOST,
-                dbname=settings.DB_NAME,
-                user=settings.DB_USER,
-                password=settings.DB_PASS,
-                port=settings.DB_PORT
-            )
-        except Exception as e:
-            print(f"❌ Error connecting to DB: {e}")
-            return None
     def __init__(self):
         """Initialize the content-based filtering service."""
         pass
@@ -34,7 +21,7 @@ class ContentBasedFilteringService:
         self, user_id: str, limit: int = 10, 
     ) -> List[Dict[str, Any]]:
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 logger.error("Database connection failed")
                 return []

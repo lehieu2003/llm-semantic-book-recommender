@@ -2,34 +2,12 @@
 Migration script to ensure users.role uses lowercase ENUM values
 """
 import os
-import sys
 import psycopg
 from dotenv import load_dotenv
+from db_connection import get_db_connection
 
 # Load environment variables
 load_dotenv()
-
-# Database configuration
-DB_HOST = os.getenv("DB_HOST", "db.gprayrwxepherjifncqm.supabase.co")
-DB_NAME = os.getenv("DB_NAME", "postgres")
-DB_USER = os.getenv("DB_USER", "postgres")
-DB_PASS = os.getenv("DB_PASS", "Lehieu2003")
-DB_PORT = os.getenv("DB_PORT", "5432")
-
-def get_db_connection():
-    """Create and return a database connection."""
-    try:
-        conn = psycopg.connect(
-            host=DB_HOST,
-            dbname=DB_NAME,
-            user=DB_USER,
-            password=DB_PASS,
-            port=DB_PORT
-        )
-        return conn
-    except psycopg.OperationalError as e:
-        print(f"❌ Database connection error: {e}")
-        raise
 
 def migrate_user_role():
     """Migrate users.role to use lowercase ENUM values"""

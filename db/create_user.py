@@ -6,36 +6,15 @@ import traceback
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
 import jwt
+from db_connection import get_db_connection
 
 # Load environment variables
 load_dotenv()
-
-# Database configuration
-DB_HOST = os.getenv("DB_HOST", "db.gprayrwxepherjifncqm.supabase.co")
-DB_NAME = os.getenv("DB_NAME", "postgres")
-DB_USER = os.getenv("DB_USER", "postgres")
-DB_PASS = os.getenv("DB_PASS")
-DB_PORT = os.getenv("DB_PORT", "5432")
 
 # JWT configuration
 JWT_SECRET = os.getenv("JWT_SECRET", "your-jwt-secret-key-change-this")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRATION_HOURS = 24
-
-def get_db_connection():
-    """Create and return a database connection."""
-    try:
-        conn = psycopg.connect(
-            host=DB_HOST,
-            dbname=DB_NAME,
-            user=DB_USER,
-            password=DB_PASS,
-            port=DB_PORT
-        )
-        return conn
-    except psycopg.OperationalError as e:
-        print(f"❌ Database connection error: {e}")
-        raise
 
 def create_user_tables():
     """Create users table and update chat tables to link to users."""
@@ -82,24 +61,7 @@ def create_user_tables():
         """,
         """
         CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
-        """,
-        # # Create default users
-        # """
-        # DO $$
-        # DECLARE
-        #     guest_user_id UUID;
-        # BEGIN
-        #     -- Create or get guest user
-        #     INSERT INTO users (username, email, password_hash, full_name, role)
-        #     VALUES ('guest', 'guest@example.com', '$2b$12$dummy.hash.for.guest.user', 'Guest User', 'user')
-        #     ON CONFLICT (username) DO NOTHING;
-            
-        #     -- Create default admin if not exists
-        #     INSERT INTO users (username, email, password_hash, full_name, role)
-        #     VALUES ('admin', 'admin@example.com', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj3CsBaK4.GW', 'System Admin', 'admin')
-        #     ON CONFLICT (username) DO NOTHING;
-        # END $$;
-        # """
+        """, 
     )
     
     conn = None

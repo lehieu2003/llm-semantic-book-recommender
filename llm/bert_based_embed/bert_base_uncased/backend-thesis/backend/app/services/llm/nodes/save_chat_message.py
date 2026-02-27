@@ -1,10 +1,10 @@
 import json
 from app.services.llm.nodes.state import RAGState
-from app.services.llm.utils.db import get_db_conn
+from app.core.database import get_db_connection
 
 
 def save_chat_message(state: RAGState):
-    conn = get_db_conn()
+    conn = get_db_connection()
     ROLE = "user"
     session_id = state['session_id']
     content = state['input']

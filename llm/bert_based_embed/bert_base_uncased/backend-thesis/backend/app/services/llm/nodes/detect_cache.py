@@ -1,5 +1,5 @@
 from app.services.llm.nodes.state import RAGState
-from app.services.llm.utils.db import get_db_conn
+from app.core.database import get_db_connection
 import re
 from difflib import SequenceMatcher
 
@@ -24,7 +24,7 @@ def detect_cache(state: RAGState):
     Check if the current query is a duplicate of a recent query.
     Returns cache_hit=True if a similar query was found recently.
     """
-    conn = get_db_conn()
+    conn = get_db_connection()
     if not conn:
         return {
             "cache_hit": False,

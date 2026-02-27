@@ -3,6 +3,7 @@ from typing import Dict, List, Any, Optional
 import psycopg
 from groq import Groq
 from app.core.config import settings
+from app.core.database import get_db_connection
 from app.services.embedding_service import get_embedding_service
 from app.services.advanced_search_service import get_advanced_search_service
 
@@ -27,22 +28,6 @@ class ChatBasedRecommendationService:
         self.embedding_service = get_embedding_service()
         self.search_service = get_advanced_search_service()
     
-    def get_db_conn(self):
-        """Get database connection"""
-        try:
-            logger.info("Attempting database connection for chat-based recommendations...")
-            conn = psycopg.connect(
-                host=settings.DB_HOST,
-                dbname=settings.DB_NAME,
-                user=settings.DB_USER,
-                password=settings.DB_PASS,
-                port=settings.DB_PORT
-            )
-            logger.info("Database connection established successfully")
-            return conn
-        except Exception as e:
-            logger.error(f"Error connecting to DB: {e}")
-            return None
 
     async def get_chat_based_recommendations(
         self, 
@@ -132,7 +117,7 @@ class ChatBasedRecommendationService:
     ) -> List[Dict[str, Any]]:
         """Extract book shares AND related messages from a specific conversation"""
         
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return []
         
@@ -205,7 +190,7 @@ class ChatBasedRecommendationService:
     ) -> List[Dict[str, Any]]:
         """Get recent messages from conversation for additional context"""
         
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return []
         

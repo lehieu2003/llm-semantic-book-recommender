@@ -13,6 +13,7 @@ import logging
 from datetime import datetime
 
 from app.core.config import settings
+from app.core.database import get_db_connection
 from app.services.embedding_service import embedding_service
 
 logger = logging.getLogger(__name__)
@@ -25,19 +26,6 @@ class AdvancedSearchService:
     def __init__(self):
         self.embedding_service = embedding_service
     
-    def get_db_conn(self):
-        """Get database connection."""
-        try:
-            return psycopg.connect(
-                host=settings.DB_HOST,
-                dbname=settings.DB_NAME,
-                user=settings.DB_USER,
-                password=settings.DB_PASS,
-                port=settings.DB_PORT
-            )
-        except Exception as e:
-            logger.error(f"❌ Error connecting to DB: {e}")
-            return None
             
     async def hybrid_search(
         self, 
@@ -66,7 +54,7 @@ class AdvancedSearchService:
             Dictionary with books and search metadata
         """
         filters = filters or {}
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -173,7 +161,7 @@ class AdvancedSearchService:
         Returns:
             List of book data with embeddings
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return []
         
@@ -249,7 +237,7 @@ class AdvancedSearchService:
         Returns:
             Statistics about the embedding generation process
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -360,7 +348,7 @@ class AdvancedSearchService:
                 LIMIT %s
             """
             
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return []
                 
@@ -411,7 +399,7 @@ class AdvancedSearchService:
     limit: int = 10,
     threshold: float = 0.8,
 ) -> List[Dict[str, Any]]:
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return []
 

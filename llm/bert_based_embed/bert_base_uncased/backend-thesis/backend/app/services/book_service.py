@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional
 
 from app.core.config import settings
+from app.core.database import get_db_connection
 from app.schemas.book import Book, BookSearchResult, BookDetailed, AdvancedSearchParams
 
 # Import required modules
@@ -19,25 +20,12 @@ class BookService:
     Service for book-related operations.
     """
     
-    def get_db_conn(self):
-        """Get database connection."""
-        try:
-            return psycopg.connect(
-                host=settings.DB_HOST,
-                dbname=settings.DB_NAME,
-                user=settings.DB_USER,
-                password=settings.DB_PASS,
-                port=settings.DB_PORT
-            )
-        except Exception as e:
-            print(f"❌ Error connecting to DB: {e}")
-            return None
     
     async def get_books(self, skip: int = 0, limit: int = 100) -> Dict[str, Any]:
         """
         Get all books with pagination.
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -93,7 +81,7 @@ class BookService:
         """
         Advanced search for books with multiple filters and sorting options.
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -229,7 +217,7 @@ class BookService:
         """
         Get a specific book by ISBN13.
         """
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -292,7 +280,7 @@ class BookService:
         # Calculate offset
         offset = (page - 1) * limit
         
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -375,7 +363,7 @@ class BookService:
     
     async def get_categories(self):
         """Get all available categories."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -424,7 +412,7 @@ class BookService:
             Dictionary with success status, books list, and count
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -520,7 +508,7 @@ class BookService:
             return {"success": False, "error": "No update data provided"}
         
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -563,7 +551,7 @@ class BookService:
             Dictionary with success status and message
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -624,7 +612,7 @@ class BookService:
             Dictionary with success status and message
         """
         try:
-            conn = self.get_db_conn()
+            conn = get_db_connection()
             if not conn:
                 return {"success": False, "error": "Database connection failed"}
             
@@ -649,7 +637,7 @@ class BookService:
     # Home Page Methods
     async def get_home_stats(self) -> Dict[str, Any]:
         """Get statistics for home page."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -691,7 +679,7 @@ class BookService:
 
     async def get_new_releases(self, limit: int = 12) -> Dict[str, Any]:
         """Get new releases for home page."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
@@ -736,7 +724,7 @@ class BookService:
 
     async def get_top_rated(self, limit: int = 12) -> Dict[str, Any]:
         """Get top rated books for home page."""
-        conn = self.get_db_conn()
+        conn = get_db_connection()
         if not conn:
             return {"success": False, "error": "Database connection failed"}
         
