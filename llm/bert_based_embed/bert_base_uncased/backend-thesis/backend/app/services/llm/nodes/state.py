@@ -19,3 +19,4 @@ class RAGState(TypedDict):
     history: Any = []
     cache_hit: Optional[bool] = False
     books: Optional[list] = []
+    tool_call_count: int = 0  # Track số lần gọi tool để tránh vòng lặp
